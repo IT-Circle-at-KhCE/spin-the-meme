@@ -21,9 +21,18 @@ export type GalleryItem = {
 };
 export type AdminMeme = Meme & {
   is_active: boolean;
-  category: string;
   description: string;
 };
+export const DESCRIPTION_LIMIT = 140;
+export const UPLOAD_LIMIT = 4 * 1024 * 1024;
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
@@ -39,7 +48,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok)
-      throw new Error(body.error || "Something went wrong. Please try again.");
+      throw new ApiError(
+        response.status,
+        body.error || "Something went wrong. Please try again.",
+      );
     return body as T;
   } catch (error) {
     if (init?.signal?.aborted) throw error;

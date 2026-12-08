@@ -1,12 +1,4 @@
 {
   "title": "X, X Everywhere",
-  "caption": "Pointing out something that is absolutely everywhere.",
-  "howTo": [
-    "Person A puts an arm around Person B's shoulders.",
-    "A sweeps a hand toward the horizon, thrilled.",
-    "B looks worried and deeply unconvinced."
-  ],
-  "people": 2,
-  "props": [],
-  "difficulty": "easy"
+  "caption": "Pointing out something that is absolutely everywhere."
 }

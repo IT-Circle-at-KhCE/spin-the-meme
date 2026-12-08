@@ -1,11 +1,16 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { randomBytes, randomInt, randomUUID, createHash } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
 import type { Meme } from "../src/lib/meme.ts";
-import { sameSecret } from "./pairing.ts";
 
 export class HttpError extends Error {
   status: number;
@@ -18,16 +23,40 @@ export type MemeRow = {
   id: string;
   title: string;
   description: string;
-  category: string;
   image_path: string;
   width: number;
   height: number;
   is_active: boolean;
-  how_to: string[];
-  people: number | null;
-  props: string[];
-  difficulty: "easy" | "medium" | "hard" | null;
 };
+export type SessionTokens = {
+  accessToken: string;
+  refreshToken: string;
+};
+export const DESCRIPTION_LIMIT = 140;
+export const UPLOAD_LIMIT = 4 * 1024 * 1024;
+export type PairingRow = {
+  id: string;
+  host_token_hash: string;
+  phone_token_hash: string;
+  offer: string | null;
+  answer: string | null;
+  expires_at: string;
+};
+type LocalMemory = {
+  sessions: Map<string, SessionRow>;
+  pairings: Map<string, PairingRow>;
+};
+const memoryKey = Symbol.for("spin-the-meme.local-memory");
+export function localMemory(): LocalMemory {
+  const scope = globalThis as { [memoryKey]?: LocalMemory };
+  scope[memoryKey] ??= { sessions: new Map(), pairings: new Map() };
+  return scope[memoryKey];
+}
+export function sameSecret(a: string, b: string) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 export type SessionRow = {
   id: string;
   meme_id: string;
@@ -49,11 +78,7 @@ export type RecreationRow = {
 };
 const metadata = z.object({
   title: z.string().max(160).optional(),
-  caption: z.string().max(2000).optional(),
-  howTo: z.array(z.string()).optional(),
-  people: z.number().int().positive().optional(),
-  props: z.array(z.string()).optional(),
-  difficulty: z.enum(["easy", "medium", "hard"]).optional(),
+  caption: z.string().max(DESCRIPTION_LIMIT).optional(),
 });
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
@@ -72,8 +97,8 @@ function check(error: { message: string } | null) {
 }
 
 export async function normalizeImage(bytes: Buffer) {
-  if (!bytes.length || bytes.length > 8 * 1024 * 1024)
-    throw new HttpError(413, "Choose an image smaller than 8 MB.");
+  if (!bytes.length || bytes.length > UPLOAD_LIMIT)
+    throw new HttpError(413, "Choose an image smaller than 4 MB.");
   try {
     const source = sharp(bytes, {
       limitInputPixels: 25000000,
@@ -117,13 +142,17 @@ export async function normalizeImage(bytes: Buffer) {
 
 export class Store {
   db: SupabaseClient | null;
-  private localSessions = new Map<string, SessionRow>();
+  private localSessions = localMemory().sessions;
   private localMemes: MemeRow[] | null = null;
   constructor() {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (Boolean(url) !== Boolean(key))
       throw new Error("Set both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
+    if (!url && process.env.VERCEL)
+      throw new Error(
+        "Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the Vercel project settings.",
+      );
     this.db =
       url && key
         ? createClient(url, key, {
@@ -167,15 +196,10 @@ export class Store {
           id,
           title: sidecar.title || id.replaceAll("-", " "),
           description: sidecar.caption || "",
-          category: "",
           image_path: file,
           width: image.width || 800,
           height: image.height || 800,
           is_active: true,
-          how_to: sidecar.howTo || [],
-          people: sidecar.people || null,
-          props: sidecar.props || [],
-          difficulty: sidecar.difficulty || null,
         };
       }),
     );
@@ -189,10 +213,6 @@ export class Store {
       id: row.id,
       title: row.title,
       caption: row.description || null,
-      howTo: row.how_to,
-      people: row.people,
-      props: row.props,
-      difficulty: row.difficulty,
       image: { src, width: row.width, height: row.height },
       thumbnail: `${src}${this.db ? "?size=thumb" : ""}`,
     };
@@ -373,44 +393,57 @@ export class Store {
     if (!admin)
       throw new HttpError(403, "This account does not have admin access.");
   }
-  async login(email: string, password: string) {
+  private authClient() {
     this.requireDb();
-    const auth = createClient(
+    return createClient(
       process.env.SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
       { auth: { persistSession: false, autoRefreshToken: false } },
-    );
-    const { data, error } = await auth.auth.signInWithPassword({
+    ).auth;
+  }
+  async login(email: string, password: string): Promise<SessionTokens> {
+    const { data, error } = await this.authClient().signInWithPassword({
       email,
       password,
     });
     if (error || !data.session)
       throw new HttpError(401, "Email or password is incorrect.");
     await this.verifyAdmin(data.session.access_token);
-    return { token: data.session.access_token };
+    return {
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+    };
   }
-  async createMeme(
-    bytes: Buffer,
-    title: string,
-    description: string,
-    category: string,
-  ) {
+  async refresh(refreshToken: string): Promise<SessionTokens> {
+    const { data, error } = await this.authClient().refreshSession({
+      refresh_token: refreshToken,
+    });
+    if (error || !data.session)
+      throw new HttpError(401, "Your session ended. Please sign in again.");
+    return {
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+    };
+  }
+  async logout(accessToken: string) {
+    await this.requireDb()
+      .auth.admin.signOut(accessToken, "local")
+      .catch(() => undefined);
+  }
+  async createMeme(bytes: Buffer, title: string, description: string) {
     const db = this.requireDb();
     const image = await normalizeImage(bytes);
     const id = randomUUID();
     const imagePath = `${id}/original.jpg`;
     await this.upload("meme-templates", imagePath, image.data);
-    const { error } = await db
-      .from("memes")
-      .insert({
-        id,
-        title,
-        description,
-        category,
-        image_path: imagePath,
-        width: image.width,
-        height: image.height,
-      });
+    const { error } = await db.from("memes").insert({
+      id,
+      title,
+      description,
+      image_path: imagePath,
+      width: image.width,
+      height: image.height,
+    });
     if (error) await this.removeFiles("meme-templates", [imagePath]);
     check(error);
     return { id };
@@ -420,7 +453,6 @@ export class Store {
     patch: {
       title?: string;
       description?: string;
-      category?: string;
       is_active?: boolean;
     },
   ) {

@@ -1,12 +1,4 @@
 {
   "title": "Two Guys on a Bus",
-  "caption": "Same ride, very different views.",
-  "howTo": [
-    "Two people sit on opposite sides of a bus, car or bench.",
-    "One gazes out happily at a lovely view.",
-    "The other stares at a wall, miserable."
-  ],
-  "people": 2,
-  "props": [],
-  "difficulty": "medium"
+  "caption": "Same ride, very different views."
 }

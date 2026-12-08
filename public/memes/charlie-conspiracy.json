@@ -1,16 +1,4 @@
 {
   "title": "Conspiracy Board",
-  "caption": "Explaining a mystery only you can see.",
-  "howTo": [
-    "Cover a wall with sticky notes, papers and string.",
-    "Point at it with one hand, mid-rant, eyes wild.",
-    "Loosen your tie and look like you haven't slept."
-  ],
-  "people": 1,
-  "props": [
-    "Papers",
-    "String or tape",
-    "Tie"
-  ],
-  "difficulty": "medium"
+  "caption": "Explaining a mystery only you can see."
 }

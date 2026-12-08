@@ -1,5 +1,12 @@
+import { api, ApiError } from "../lib/api";
 import { captureVideo } from "../lib/composition";
-import type { CameraConnection, CameraMessage, CameraStatus } from "./protocol";
+import {
+  channelMessage,
+  PHOTO_LIMIT,
+  type CameraConnection,
+  type CameraStatus,
+  type ChannelMessage,
+} from "./protocol";
 
 type Options = {
   role: "host" | "phone";
@@ -13,93 +20,182 @@ type Options = {
   onError: (message: string) => void;
 };
 
+const POLL_INTERVAL = 1000;
+const GATHER_TIMEOUT = 4000;
+const CONNECT_TIMEOUT = 25000;
+const CAPTURE_TIMEOUT = 15000;
+const SIGNAL_RETRIES = 5;
+const CHUNK_SIZE = 16 * 1024;
+const BUFFER_HIGH = 1024 * 1024;
+
+class CameraError extends Error {}
+
 export class RemoteCamera implements CameraConnection {
-  private socket: WebSocket;
-  private peer: RTCPeerConnection | null = null;
   private options: Options;
-  private candidates: RTCIceCandidateInit[] = [];
+  private peer: RTCPeerConnection | null = null;
+  private channel: RTCDataChannel | null = null;
+  private signals = new AbortController();
   private pending: {
     id: string;
     resolve: (photo: Blob) => void;
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
+  private incoming: {
+    id: string;
+    size: number;
+    received: number;
+    chunks: ArrayBuffer[];
+  } | null = null;
   private closed = false;
-  private chain = Promise.resolve();
   private capturing = false;
   private connectionTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: Options) {
     this.options = options;
-    this.socket = new WebSocket(
-      `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws/camera`,
+    void this.start().catch((error) =>
+      this.fail(
+        error instanceof CameraError
+          ? error.message
+          : "The camera connection was interrupted. Please reconnect.",
+      ),
     );
-    this.socket.binaryType = "arraybuffer";
-    this.socket.onopen = () =>
-      this.socket.send(
-        JSON.stringify({
-          type: "join",
-          role: options.role,
-          room: options.room,
-          token: options.token,
-        }),
-      );
-    this.socket.onmessage = (event) => {
-      this.chain = this.chain
-        .then(() => this.receive(event.data))
-        .catch(() =>
-          this.fail("The camera connection was interrupted. Please reconnect."),
-        );
-    };
-    this.socket.onerror = () =>
-      this.fail("The camera service could not be reached. Please reconnect.");
-    this.socket.onclose = () => {
-      if (!this.closed)
-        this.fail("Camera disconnected. Reconnect the phone to continue.");
-    };
   }
 
-  private send(message: CameraMessage) {
-    if (this.socket.readyState !== WebSocket.OPEN)
-      throw new Error("Camera disconnected.");
-    this.socket.send(JSON.stringify(message));
+  private async start() {
+    if (this.options.role === "host") {
+      this.options.onStatus("waiting");
+      const offer = await this.remoteDescription();
+      const peer = this.createPeer();
+      this.options.onStatus("connecting");
+      await peer.setRemoteDescription({ type: "offer", sdp: offer });
+      await peer.setLocalDescription(await peer.createAnswer());
+      await this.publish(peer);
+      return;
+    }
+    this.options.onStatus("connecting");
+    const peer = this.createPeer();
+    await peer.setLocalDescription(await peer.createOffer());
+    await this.publish(peer);
+    const answer = await this.remoteDescription();
+    await peer.setRemoteDescription({ type: "answer", sdp: answer });
+  }
+
+  private async request<T>(init: RequestInit = {}): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await api<T>(
+          `/api/camera/pairing/${encodeURIComponent(this.options.room)}`,
+          {
+            ...init,
+            headers: {
+              "X-Pairing-Token": this.options.token,
+              ...(init.body ? { "Content-Type": "application/json" } : {}),
+            },
+            signal: this.signals.signal,
+          },
+        );
+      } catch (error) {
+        if (this.closed) throw error;
+        if (
+          error instanceof ApiError &&
+          error.status < 500 &&
+          error.status !== 429
+        )
+          throw new CameraError(error.message);
+        if (attempt >= SIGNAL_RETRIES)
+          throw new CameraError(
+            "The camera service could not be reached. Please reconnect.",
+          );
+        await this.wait(POLL_INTERVAL * (attempt + 1));
+      }
+    }
+  }
+
+  private wait(ms: number) {
+    const signal = this.signals.signal;
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) return reject(new Error("Closed"));
+      const stop = () => {
+        clearTimeout(timer);
+        reject(new Error("Closed"));
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", stop);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+  }
+
+  private async remoteDescription() {
+    for (;;) {
+      const { sdp } = await this.request<{ sdp: string | null }>();
+      if (sdp) return sdp;
+      await this.wait(POLL_INTERVAL);
+    }
+  }
+
+  private gathered(peer: RTCPeerConnection) {
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        peer.removeEventListener("icegatheringstatechange", check);
+        resolve();
+      };
+      const check = () => {
+        if (peer.iceGatheringState === "complete") done();
+      };
+      const timer = setTimeout(done, GATHER_TIMEOUT);
+      peer.addEventListener("icegatheringstatechange", check);
+      check();
+    });
+  }
+
+  private async publish(peer: RTCPeerConnection) {
+    await this.gathered(peer);
+    const sdp = peer.localDescription?.sdp;
+    if (this.closed || !sdp) throw new Error("Closed");
+    await this.request({ method: "PUT", body: JSON.stringify({ sdp }) });
   }
 
   private createPeer() {
-    this.peer?.close();
     clearTimeout(this.connectionTimer);
     this.connectionTimer = setTimeout(
       () =>
         this.fail(
           "The camera could not connect on this network. Try another network or the laptop camera.",
         ),
-      25000,
+      CONNECT_TIMEOUT,
     );
-    this.candidates = [];
     const peer = new RTCPeerConnection({ iceServers: this.options.iceServers });
+    const channel = peer.createDataChannel("booth", {
+      negotiated: true,
+      id: 0,
+    });
+    channel.binaryType = "arraybuffer";
+    channel.bufferedAmountLowThreshold = BUFFER_HIGH / 4;
     this.peer = peer;
-    peer.onicecandidate = (event) => {
-      if (event.candidate && this.socket.readyState === WebSocket.OPEN)
-        this.send({
-          type: "ice",
-          candidate: {
-            ...event.candidate.toJSON(),
-            candidate: event.candidate.candidate,
-          },
-        });
+    this.channel = channel;
+    channel.onopen = () => {
+      if (this.closed) return;
+      clearTimeout(this.connectionTimer);
+      this.options.onStatus("ready");
+    };
+    channel.onclose = () =>
+      this.fail("The other device disconnected. Reconnect to continue.");
+    channel.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
+      try {
+        this.receive(event.data);
+      } catch {
+        this.fail("The camera connection was interrupted. Please reconnect.");
+      }
     };
     peer.ontrack = (event) =>
       this.options.onStream?.(
         event.streams[0] ?? new MediaStream([event.track]),
       );
     peer.onconnectionstatechange = () => {
-      if (this.peer !== peer || this.closed) return;
-      if (peer.connectionState === "connected") {
-        clearTimeout(this.connectionTimer);
-        this.options.onStatus("ready");
-      }
-      if (peer.connectionState === "connecting")
-        this.options.onStatus("connecting");
       if (["failed", "disconnected"].includes(peer.connectionState))
         this.fail("Camera connection lost. Reconnect the phone to try again.");
     };
@@ -109,66 +205,71 @@ export class RemoteCamera implements CameraConnection {
     return peer;
   }
 
-  private async receive(data: string | ArrayBuffer) {
+  private post(message: ChannelMessage) {
+    if (this.channel?.readyState !== "open")
+      throw new Error("Camera disconnected.");
+    this.channel.send(JSON.stringify(message));
+  }
+
+  private receive(data: string | ArrayBuffer) {
     if (this.closed) return;
-    if (data instanceof ArrayBuffer) {
-      const id = new TextDecoder().decode(data.slice(0, 36));
-      if (this.pending?.id !== id) return;
-      if (data.byteLength <= 36 || data.byteLength > 4 * 1024 * 1024 + 36)
-        throw new Error("Invalid image");
-      const pending = this.pending;
-      this.pending = null;
-      clearTimeout(pending.timer);
-      pending.resolve(new Blob([data.slice(36)], { type: "image/jpeg" }));
-      return;
-    }
-    const message = JSON.parse(data);
-    if (message.type === "joined") this.options.onStatus("waiting");
-    if (message.type === "error")
-      this.fail(
-        "Pairing expired or is already in use. Create a new pairing code on the laptop.",
-      );
-    if (message.type === "peer-left") {
-      this.fail("The other device disconnected. Reconnect to continue.");
-      return;
-    }
-    if (message.type === "paired") {
-      const peer = this.createPeer();
-      this.options.onStatus("connecting");
-      if (this.options.role === "phone") {
-        const offer = await peer.createOffer();
-        await peer.setLocalDescription(offer);
-        this.send({ type: "offer", sdp: offer.sdp! });
-      }
-    }
-    if (message.type === "offer" && this.options.role === "host" && this.peer) {
-      await this.peer.setRemoteDescription({ type: "offer", sdp: message.sdp });
-      await this.flushCandidates();
-      const answer = await this.peer.createAnswer();
-      await this.peer.setLocalDescription(answer);
-      this.send({ type: "answer", sdp: answer.sdp! });
-    }
-    if (message.type === "answer" && this.peer) {
-      await this.peer.setRemoteDescription({
-        type: "answer",
-        sdp: message.sdp,
-      });
-      await this.flushCandidates();
-    }
-    if (message.type === "ice") {
-      if (this.peer?.remoteDescription)
-        await this.peer.addIceCandidate(message.candidate);
-      else this.candidates.push(message.candidate);
-    }
-    if (message.type === "capture" && this.options.role === "phone")
+    if (typeof data !== "string") return this.receiveChunk(data);
+    const message = channelMessage.parse(JSON.parse(data));
+    if (this.options.role === "phone") {
+      if (message.type !== "capture") throw new Error("Unexpected message");
       void this.sendPhoto(message.id);
-    if (message.type === "capture-error" && this.pending?.id === message.id)
+      return;
+    }
+    this.incoming = null;
+    if (message.type === "capture") throw new Error("Unexpected message");
+    if (message.type === "photo")
+      this.incoming = {
+        id: message.id,
+        size: message.size,
+        received: 0,
+        chunks: [],
+      };
+    else if (this.pending?.id === message.id)
       this.rejectCapture("The phone could not take a photo. Please try again.");
   }
 
-  private async flushCandidates() {
-    for (const candidate of this.candidates.splice(0))
-      await this.peer?.addIceCandidate(candidate);
+  private receiveChunk(chunk: ArrayBuffer) {
+    const incoming = this.incoming;
+    if (this.options.role !== "host" || !incoming)
+      throw new Error("Unexpected photo");
+    if (
+      !incoming.chunks.length &&
+      (chunk.byteLength < 2 ||
+        new Uint8Array(chunk, 0, 2).join() !== [0xff, 0xd8].join())
+    )
+      throw new Error("Not a JPEG");
+    incoming.chunks.push(chunk);
+    incoming.received += chunk.byteLength;
+    if (incoming.received > incoming.size) throw new Error("Photo too large");
+    if (incoming.received < incoming.size) return;
+    this.incoming = null;
+    const pending = this.pending;
+    if (pending?.id !== incoming.id) return;
+    this.pending = null;
+    clearTimeout(pending.timer);
+    pending.resolve(new Blob(incoming.chunks, { type: "image/jpeg" }));
+  }
+
+  private drained() {
+    const channel = this.channel;
+    if (channel?.readyState !== "open")
+      return Promise.reject(new Error("Camera disconnected."));
+    if (channel.bufferedAmount <= BUFFER_HIGH) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const done = () => {
+        channel.removeEventListener("bufferedamountlow", done);
+        channel.removeEventListener("close", done);
+        if (channel.readyState === "open") resolve();
+        else reject(new Error("Camera disconnected."));
+      };
+      channel.addEventListener("bufferedamountlow", done);
+      channel.addEventListener("close", done);
+    });
   }
 
   private async sendPhoto(id: string) {
@@ -177,19 +278,24 @@ export class RemoteCamera implements CameraConnection {
     try {
       if (!this.options.video) throw new Error("No preview");
       const blob = await captureVideo(this.options.video);
-      if (blob.size > 4 * 1024 * 1024) throw new Error("Image too large");
-      if (!this.closed && this.socket.readyState === WebSocket.OPEN)
-        this.socket.send(new Blob([id, blob]));
+      if (!blob.size || blob.size > PHOTO_LIMIT)
+        throw new Error("Image too large");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      this.post({ type: "photo", id, size: bytes.byteLength });
+      for (let offset = 0; offset < bytes.byteLength; offset += CHUNK_SIZE) {
+        await this.drained();
+        this.channel!.send(bytes.subarray(offset, offset + CHUNK_SIZE));
+      }
     } catch {
-      if (!this.closed && this.socket.readyState === WebSocket.OPEN)
-        this.send({ type: "capture-error", id });
+      if (!this.closed && this.channel?.readyState === "open")
+        this.post({ type: "capture-error", id });
     } finally {
       this.capturing = false;
     }
   }
 
   capture(): Promise<Blob> {
-    if (this.pending || this.peer?.connectionState !== "connected")
+    if (this.pending || this.channel?.readyState !== "open")
       return Promise.reject(new Error("The camera is not ready."));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
@@ -198,11 +304,11 @@ export class RemoteCamera implements CameraConnection {
           this.rejectCapture(
             "Capture timed out. Check the phone and try again.",
           ),
-        15000,
+        CAPTURE_TIMEOUT,
       );
       this.pending = { id, resolve, reject, timer };
       try {
-        this.send({ type: "capture", id });
+        this.post({ type: "capture", id });
       } catch {
         this.rejectCapture("Camera disconnected.");
       }
@@ -225,11 +331,13 @@ export class RemoteCamera implements CameraConnection {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.signals.abort();
     clearTimeout(this.connectionTimer);
     this.rejectCapture("Camera disconnected.");
+    this.incoming = null;
+    this.channel?.close();
     this.peer?.close();
     this.options.stream?.getTracks().forEach((track) => track.stop());
-    this.socket.close();
     this.options.onStatus("disconnected");
   }
 }

@@ -1,5 +1,4 @@
 import type { SVGProps } from "react";
-import type { Difficulty } from "@/lib/meme";
 
 const stroke: SVGProps<SVGSVGElement> = {
   viewBox: "0 0 24 24",
@@ -27,43 +26,6 @@ export function SoundOffIcon() {
       <path d="M11 5 6 9H3v6h3l5 4V5Z" />
       <path d="m16 9.5 5 5" />
       <path d="m21 9.5-5 5" />
-    </svg>
-  );
-}
-
-export function PeopleIcon() {
-  return (
-    <svg {...stroke} width={16} height={16}>
-      <circle cx="9" cy="8" r="3.2" />
-      <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
-      <path d="M16 5.2a3 3 0 0 1 0 5.6" />
-      <path d="M17.5 14.2a5.5 5.5 0 0 1 3 4.8" />
-    </svg>
-  );
-}
-
-const DIFFICULTY_BARS: Record<Difficulty, number> = {
-  easy: 1,
-  medium: 2,
-  hard: 3,
-};
-
-export function DifficultyMeter({ level }: { level: Difficulty }) {
-  const filled = DIFFICULTY_BARS[level];
-  return (
-    <svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true">
-      {[5, 8.5, 12].map((height, i) => (
-        <rect
-          key={height}
-          x={1.5 + i * 5}
-          y={14 - height}
-          width={3.4}
-          height={height}
-          rx={1}
-          fill="currentColor"
-          opacity={i < filled ? 1 : 0.22}
-        />
-      ))}
     </svg>
   );
 }

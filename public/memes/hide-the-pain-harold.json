@@ -1,15 +1,4 @@
 {
   "title": "Hide the Pain Harold",
-  "caption": "A polite smile holding back years of quiet suffering.",
-  "howTo": [
-    "Sit at a desk with a laptop and a mug.",
-    "Smile politely, but let your eyes look tired.",
-    "Take two shots: one at the camera, one at the screen."
-  ],
-  "people": 1,
-  "props": [
-    "Laptop",
-    "Mug"
-  ],
-  "difficulty": "easy"
+  "caption": "A polite smile holding back years of quiet suffering."
 }

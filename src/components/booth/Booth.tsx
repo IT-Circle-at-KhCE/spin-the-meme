@@ -537,11 +537,6 @@ export function Booth() {
                     {session.meme.caption && (
                       <p className={styles.note}>{session.meme.caption}</p>
                     )}
-                    <ol className={styles.steps}>
-                      {session.meme.howTo.map((step) => (
-                        <li key={step}>{step}</li>
-                      ))}
-                    </ol>
                   </section>
                   <section className={styles.panel}>
                     <p className={styles.eyebrow}>02 / Your recreation</p>

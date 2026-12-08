@@ -1,12 +1,4 @@
 {
   "title": "Mocking SpongeBob",
-  "caption": "Repeating what someone said, but sillier.",
-  "howTo": [
-    "Hunch forward like a chicken, arms bent back.",
-    "Tilt your head and roll your eyes in different directions.",
-    "Let your mouth hang open."
-  ],
-  "people": 1,
-  "props": [],
-  "difficulty": "medium"
+  "caption": "Repeating what someone said, but sillier."
 }

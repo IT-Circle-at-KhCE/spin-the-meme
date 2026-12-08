@@ -443,38 +443,6 @@ textarea.input {
     drop-shadow(0 2px 3px rgba(60, 42, 20, 0.2));
 }
 
-.steps {
-  margin-top: 16px;
-  padding-left: 0;
-  list-style: none;
-  counter-reset: step;
-  color: var(--ink-soft);
-}
-
-.steps li {
-  position: relative;
-  margin: 8px 0;
-  padding-left: 36px;
-  counter-increment: step;
-}
-
-.steps li::before {
-  content: counter(step);
-  position: absolute;
-  top: -2px;
-  left: 0;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  font-family: var(--font-hand), cursive;
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--marker);
-  border: 2px solid var(--marker);
-  border-radius: 50% 45% 52% 48%;
-}
-
 .wall {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

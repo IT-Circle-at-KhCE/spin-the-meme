@@ -202,6 +202,7 @@
 .body {
   display: flex;
   flex-direction: column;
+  justify-content: safe center;
   gap: 16px;
   min-height: 0;
   padding: clamp(28px, 3.4vw, 44px) clamp(24px, 3vw, 40px)
@@ -246,122 +247,20 @@
 }
 
 .caption {
-  margin-top: -2px;
-  font-size: 15px;
+  max-width: 34ch;
+  margin-top: 4px;
+  font-size: 17px;
   font-style: italic;
   line-height: 1.55;
   color: var(--ink-soft);
   text-wrap: pretty;
 }
 
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  list-style: none;
-}
-
-.facts li {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 14px 5px;
-  font-family: var(--font-hand), cursive;
-  font-size: 22px;
-  font-weight: 700;
-  background: var(--sticky);
-  box-shadow: 1px 2px 3px rgba(60, 42, 20, 0.2);
-}
-
-.facts li:nth-child(odd) {
-  transform: rotate(-2deg);
-}
-
-.facts li:nth-child(even) {
-  background: var(--mint);
-  transform: rotate(1.5deg);
-}
-
-.label {
-  display: inline-block;
-  margin-bottom: 8px;
-  font-size: 28px;
-  color: var(--ink);
-  background: linear-gradient(
-    transparent 58%,
-    var(--highlight) 58%,
-    var(--highlight) 92%,
-    transparent 92%
-  );
-}
-
-.steps {
-  display: grid;
-  gap: 8px;
-  list-style: none;
-  counter-reset: step;
-}
-
-.steps li {
-  display: grid;
-  grid-template-columns: 28px 1fr;
-  gap: 10px;
-  align-items: start;
-  font-size: 14.5px;
-  line-height: 1.55;
-  counter-increment: step;
-}
-
-.steps li::before {
-  content: counter(step);
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin-top: -1px;
-  font-family: var(--font-hand), cursive;
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--marker);
-  border: 2px solid var(--marker);
-  border-radius: 50% 45% 52% 48%;
-}
-
-.props {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-  list-style: none;
-}
-
-.props li {
-  position: relative;
-  padding: 3px 12px 3px 24px;
-  font-size: 13.5px;
-  background: #e8d3b0;
-  border-radius: 3px 10px 10px 3px;
-  box-shadow: 1px 1px 2px rgba(60, 42, 20, 0.2);
-}
-
-.props li::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 8px;
-  width: 7px;
-  height: 7px;
-  border: 1.5px solid var(--ink-soft);
-  border-radius: 50%;
-  background: var(--card);
-  transform: translateY(-50%);
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-  margin-top: auto;
-  padding-top: 10px;
+  padding-top: 26px;
 }
 
 .primary,

@@ -24,16 +24,6 @@ const RESPIN_DELAY_MS = 600;
 const HISTORY_LIMIT = 8;
 const MUTED_KEY = "spin-the-meme:muted";
 
-function describe(meme: Meme) {
-  return [
-    meme.people && (meme.people === 1 ? "Solo" : `${meme.people} people`),
-    meme.difficulty &&
-      meme.difficulty.charAt(0).toUpperCase() + meme.difficulty.slice(1),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 export function Stage({
   memes,
   onSelect,
@@ -241,9 +231,11 @@ export function Stage({
                     <span className={styles.historyTitle}>
                       {entry.meme.title}
                     </span>
-                    <span className={styles.historyMeta}>
-                      {describe(entry.meme)}
-                    </span>
+                    {entry.meme.caption && (
+                      <span className={styles.historyMeta}>
+                        {entry.meme.caption}
+                      </span>
+                    )}
                   </span>
                 </button>
               </li>

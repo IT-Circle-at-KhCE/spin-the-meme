@@ -1,14 +1,4 @@
 {
   "title": "Something of a Scientist",
-  "caption": "Smugly claiming expertise you do not have.",
-  "howTo": [
-    "Wear a suit jacket and stand outdoors.",
-    "Tilt your head with a proud, knowing smile.",
-    "Say the line out loud for authenticity."
-  ],
-  "people": 1,
-  "props": [
-    "Suit jacket"
-  ],
-  "difficulty": "easy"
+  "caption": "Smugly claiming expertise you do not have."
 }

@@ -2,63 +2,72 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
-import { api, jsonBody, type AdminMeme, type GalleryItem } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  DESCRIPTION_LIMIT,
+  jsonBody,
+  UPLOAD_LIMIT,
+  type AdminMeme,
+  type GalleryItem,
+} from "@/lib/api";
 import styles from "./Booth.module.css";
+
+const SOURCE_LIMIT = 25 * 1024 * 1024;
+const MAX_EDGE = 2400;
+
+async function fitForUpload(file: File): Promise<Blob> {
+  if (!file?.size || file.size > SOURCE_LIMIT)
+    throw new Error("Choose a photo smaller than 25 MB.");
+  if (file.size <= UPLOAD_LIMIT) return file;
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("Choose a valid JPEG, PNG, or WebP image.");
+  });
+  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/jpeg", 0.9),
+  );
+  if (!blob || blob.size > UPLOAD_LIMIT)
+    throw new Error("This photo is too large to upload. Try a smaller one.");
+  return blob;
+}
 
 function PrivateImage({
   src,
-  token,
   alt,
   portrait = false,
 }: {
   src: string;
-  token: string;
   alt: string;
   portrait?: boolean;
 }) {
-  const className = portrait
-    ? `${styles.cardImage} ${styles.portrait}`
-    : styles.cardImage;
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    let objectUrl = "";
-    void fetch(src, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    })
-      .then((response) => {
-        if (!response.ok) throw new Error("Image unavailable");
-        return response.blob();
-      })
-      .then((blob) => {
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [src, token]);
-  return url ? (
+  return (
     <Image
       unoptimized
       width={portrait ? 360 : 640}
       height={portrait ? 640 : 480}
-      className={className}
-      src={url}
+      className={
+        portrait ? `${styles.cardImage} ${styles.portrait}` : styles.cardImage
+      }
+      src={src}
       alt={alt}
       loading="lazy"
     />
-  ) : (
-    <div className={className} aria-label="Image loading" />
   );
 }
 
 export function Admin() {
-  const [token, setToken] = useState("");
+  const [session, setSession] = useState<"checking" | "signedOut" | "signedIn">(
+    "checking",
+  );
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -70,30 +79,47 @@ export function Admin() {
   const [revision, setRevision] = useState(0);
   const form = useRef<HTMLFormElement>(null);
   const editing = useRef(false);
-  const authHeaders = { Authorization: `Bearer ${token}` };
+
+  function signedOut() {
+    setSession("signedOut");
+    setMemes([]);
+    setRecreations([]);
+    setPage(0);
+  }
 
   useEffect(() => {
-    if (!token) return;
     const controller = new AbortController();
-    const headers = { Authorization: `Bearer ${token}` };
+    api("/api/admin/session", { signal: controller.signal }).then(
+      () => setSession("signedIn"),
+      () => {
+        if (!controller.signal.aborted) setSession("signedOut");
+      },
+    );
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (session !== "signedIn") return;
+    const controller = new AbortController();
     void (
       tab === "memes"
         ? api<AdminMeme[]>("/api/admin/memes", {
-            headers,
             signal: controller.signal,
           }).then(setMemes)
         : api<{ items: GalleryItem[]; hasMore: boolean }>(
             `/api/admin/recreations?page=${page}`,
-            { headers, signal: controller.signal },
+            { signal: controller.signal },
           ).then((result) => {
             setRecreations(result.items);
             setHasMore(result.hasMore);
           })
     ).catch((error) => {
-      if (!controller.signal.aborted) setError(error.message);
+      if (controller.signal.aborted) return;
+      if (error instanceof ApiError && error.status === 401) signedOut();
+      setError(error.message);
     });
     return () => controller.abort();
-  }, [token, tab, page, revision]);
+  }, [session, tab, page, revision]);
 
   async function action(work: () => Promise<unknown>, message: string) {
     if (editing.current) return;
@@ -106,6 +132,7 @@ export function Admin() {
       setNotice(message);
       setRevision((value) => value + 1);
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) signedOut();
       setError((error as Error).message);
     } finally {
       setBusy(false);
@@ -117,14 +144,14 @@ export function Admin() {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     await action(async () => {
-      const response = await api<{ token: string }>(
+      await api(
         "/api/admin/login",
         jsonBody({
           email: fields.get("email"),
           password: fields.get("password"),
         }),
       );
-      setToken(response.token);
+      setSession("signedIn");
     }, "Signed in.");
   }
 
@@ -133,17 +160,15 @@ export function Admin() {
     const fields = new FormData(event.currentTarget);
     const file = fields.get("image") as File;
     await action(async () => {
-      if (!file?.size || file.size > 8 * 1024 * 1024)
-        throw new Error("Choose a photo smaller than 8 MB.");
+      const image = await fitForUpload(file);
       const query = new URLSearchParams({
         title: String(fields.get("title")),
         description: String(fields.get("description") || ""),
-        category: String(fields.get("category") || ""),
       });
       await api(`/api/admin/memes?${query}`, {
         method: "POST",
-        headers: { ...authHeaders, "Content-Type": file.type },
-        body: file,
+        headers: { "Content-Type": image.type },
+        body: image,
       });
       form.current?.reset();
     }, "Meme uploaded and activated.");
@@ -163,7 +188,11 @@ export function Admin() {
           {notice}
         </p>
       )}
-      {!token ? (
+      {session === "checking" ? (
+        <p className={styles.note} role="status">
+          Checking your session…
+        </p>
+      ) : session === "signedOut" ? (
         <section className={styles.panel} style={{ maxWidth: 500 }}>
           <h2>Operator sign in</h2>
           <p className={styles.note}>
@@ -204,12 +233,12 @@ export function Admin() {
           <div className={styles.actions}>
             <button
               className={styles.secondary}
-              onClick={() => {
-                setToken("");
-                setMemes([]);
-                setRecreations([]);
-                setNotice("");
-              }}
+              onClick={() =>
+                void action(async () => {
+                  await api("/api/admin/logout", { method: "POST" });
+                  signedOut();
+                }, "Signed out.")
+              }
             >
               Sign out
             </button>
@@ -258,31 +287,24 @@ export function Admin() {
                         />
                       </label>
                       <label className={styles.label}>
-                        Category
-                        <input
-                          className={styles.input}
-                          name="category"
-                          maxLength={100}
-                        />
-                      </label>
-                    </div>
-                    <div>
-                      <label className={styles.label}>
-                        Description
-                        <textarea
-                          className={styles.input}
-                          name="description"
-                          maxLength={2000}
-                        />
-                      </label>
-                      <label className={styles.label}>
-                        Image · JPEG, PNG, WebP · up to 8 MB
+                        Image · JPEG, PNG, or WebP
                         <input
                           className={styles.input}
                           name="image"
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
                           required
+                        />
+                      </label>
+                    </div>
+                    <div>
+                      <label className={styles.label}>
+                        Short description · up to {DESCRIPTION_LIMIT} characters
+                        <textarea
+                          className={styles.input}
+                          name="description"
+                          rows={4}
+                          maxLength={DESCRIPTION_LIMIT}
                         />
                       </label>
                     </div>
@@ -297,7 +319,6 @@ export function Admin() {
                   <article className={styles.card} key={meme.id}>
                     <PrivateImage
                       src={`/api/admin/memes/${meme.id}/image`}
-                      token={token}
                       alt={meme.title}
                     />
                     <form
@@ -310,13 +331,11 @@ export function Admin() {
                             api(`/api/admin/memes/${meme.id}`, {
                               method: "PATCH",
                               headers: {
-                                ...authHeaders,
                                 "Content-Type": "application/json",
                               },
                               body: JSON.stringify({
                                 title: fields.get("title"),
                                 description: fields.get("description"),
-                                category: fields.get("category"),
                                 is_active: fields.get("active") === "on",
                               }),
                             }),
@@ -335,21 +354,13 @@ export function Admin() {
                         />
                       </label>
                       <label className={styles.label}>
-                        Category
-                        <input
-                          className={styles.input}
-                          name="category"
-                          defaultValue={meme.category}
-                          maxLength={100}
-                        />
-                      </label>
-                      <label className={styles.label}>
                         Description
                         <textarea
                           className={styles.input}
                           name="description"
+                          rows={3}
                           defaultValue={meme.description}
-                          maxLength={2000}
+                          maxLength={DESCRIPTION_LIMIT}
                         />
                       </label>
                       <label className={styles.check}>
@@ -378,7 +389,6 @@ export function Admin() {
                                 () =>
                                   api(`/api/admin/memes/${meme.id}`, {
                                     method: "DELETE",
-                                    headers: authHeaders,
                                   }),
                                 "Template deleted.",
                               );
@@ -403,7 +413,6 @@ export function Admin() {
                   <article className={styles.card} key={item.id}>
                     <PrivateImage
                       src={item.thumbnail}
-                      token={token}
                       alt={item.title}
                       portrait
                     />
@@ -431,7 +440,6 @@ export function Admin() {
                                   {
                                     method: "PATCH",
                                     headers: {
-                                      ...authHeaders,
                                       "Content-Type": "application/json",
                                     },
                                     body: JSON.stringify({
@@ -456,7 +464,6 @@ export function Admin() {
                                   {
                                     method: "PATCH",
                                     headers: {
-                                      ...authHeaders,
                                       "Content-Type": "application/json",
                                     },
                                     body: JSON.stringify({ status: "hidden" }),
@@ -479,7 +486,6 @@ export function Admin() {
                                 () =>
                                   api(`/api/admin/recreations/${item.id}`, {
                                     method: "DELETE",
-                                    headers: authHeaders,
                                   }),
                                 "Photo deleted.",
                               );

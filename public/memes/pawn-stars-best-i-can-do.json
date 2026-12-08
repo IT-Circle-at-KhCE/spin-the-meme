@@ -1,14 +1,4 @@
 {
   "title": "Best I Can Do",
-  "caption": "The pawn shop counter-offer.",
-  "howTo": [
-    "Stand behind a counter or table.",
-    "Give a small shrug and an unimpressed look.",
-    "Optional: a partner behind you, looking skeptical."
-  ],
-  "people": 1,
-  "props": [
-    "Counter or table"
-  ],
-  "difficulty": "easy"
+  "caption": "The pawn shop counter-offer."
 }
