@@ -1,14 +1,4 @@
 {
   "title": "You Get a Car!",
-  "caption": "Handing out gifts with maximum energy.",
-  "howTo": [
-    "Throw your arms wide, one hand holding a 'microphone'.",
-    "Shout with your mouth wide open.",
-    "Wear something bright. Red if you have it."
-  ],
-  "people": 1,
-  "props": [
-    "Hairbrush as a mic"
-  ],
-  "difficulty": "easy"
+  "caption": "Handing out gifts with maximum energy."
 }

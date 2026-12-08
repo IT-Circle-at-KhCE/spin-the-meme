@@ -1,15 +1,4 @@
 {
   "title": "Grandma Finds the Internet",
-  "caption": "Adjusting her glasses, astonished by the screen.",
-  "howTo": [
-    "Sit close to a laptop or monitor.",
-    "Pinch your glasses with one hand and peer in.",
-    "Let your mouth fall open in wonder."
-  ],
-  "people": 1,
-  "props": [
-    "Glasses",
-    "Laptop"
-  ],
-  "difficulty": "easy"
+  "caption": "Adjusting her glasses, astonished by the screen."
 }

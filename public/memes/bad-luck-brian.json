@@ -1,15 +1,4 @@
 {
   "title": "Bad Luck Brian",
-  "caption": "The school photo that captured cheerful misfortune.",
-  "howTo": [
-    "Wear a plaid sweater vest over a collared shirt.",
-    "Grin as wide and as awkwardly as you can.",
-    "Pose square-on in front of a plain backdrop."
-  ],
-  "people": 1,
-  "props": [
-    "Sweater vest",
-    "Plain backdrop"
-  ],
-  "difficulty": "easy"
+  "caption": "The school photo that captured cheerful misfortune."
 }

@@ -2,7 +2,13 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
-import { api, jsonBody, type AdminMeme, type GalleryItem } from "@/lib/api";
+import {
+  api,
+  DESCRIPTION_LIMIT,
+  jsonBody,
+  type AdminMeme,
+  type GalleryItem,
+} from "@/lib/api";
 import styles from "./Booth.module.css";
 
 function PrivateImage({
@@ -138,7 +144,6 @@ export function Admin() {
       const query = new URLSearchParams({
         title: String(fields.get("title")),
         description: String(fields.get("description") || ""),
-        category: String(fields.get("category") || ""),
       });
       await api(`/api/admin/memes?${query}`, {
         method: "POST",
@@ -258,24 +263,6 @@ export function Admin() {
                         />
                       </label>
                       <label className={styles.label}>
-                        Category
-                        <input
-                          className={styles.input}
-                          name="category"
-                          maxLength={100}
-                        />
-                      </label>
-                    </div>
-                    <div>
-                      <label className={styles.label}>
-                        Description
-                        <textarea
-                          className={styles.input}
-                          name="description"
-                          maxLength={2000}
-                        />
-                      </label>
-                      <label className={styles.label}>
                         Image · JPEG, PNG, WebP · up to 8 MB
                         <input
                           className={styles.input}
@@ -283,6 +270,17 @@ export function Admin() {
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
                           required
+                        />
+                      </label>
+                    </div>
+                    <div>
+                      <label className={styles.label}>
+                        Short description · up to {DESCRIPTION_LIMIT} characters
+                        <textarea
+                          className={styles.input}
+                          name="description"
+                          rows={4}
+                          maxLength={DESCRIPTION_LIMIT}
                         />
                       </label>
                     </div>
@@ -316,7 +314,6 @@ export function Admin() {
                               body: JSON.stringify({
                                 title: fields.get("title"),
                                 description: fields.get("description"),
-                                category: fields.get("category"),
                                 is_active: fields.get("active") === "on",
                               }),
                             }),
@@ -335,21 +332,13 @@ export function Admin() {
                         />
                       </label>
                       <label className={styles.label}>
-                        Category
-                        <input
-                          className={styles.input}
-                          name="category"
-                          defaultValue={meme.category}
-                          maxLength={100}
-                        />
-                      </label>
-                      <label className={styles.label}>
                         Description
                         <textarea
                           className={styles.input}
                           name="description"
+                          rows={3}
                           defaultValue={meme.description}
-                          maxLength={2000}
+                          maxLength={DESCRIPTION_LIMIT}
                         />
                       </label>
                       <label className={styles.check}>

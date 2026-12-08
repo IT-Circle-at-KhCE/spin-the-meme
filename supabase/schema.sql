@@ -6,18 +6,20 @@ create table if not exists public.memes (
   id uuid primary key default gen_random_uuid(),
   title text not null check (char_length(title) between 1 and 160),
   description text not null default '',
-  category text not null default '',
   image_path text not null unique,
   width integer not null check (width > 0),
   height integer not null check (height > 0),
   is_active boolean not null default true,
-  how_to text[] not null default '{}',
-  people integer,
-  props text[] not null default '{}',
-  difficulty text check (difficulty in ('easy', 'medium', 'hard')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.memes
+  drop column if exists category,
+  drop column if exists how_to,
+  drop column if exists people,
+  drop column if exists props,
+  drop column if exists difficulty;
 
 create table if not exists public.booth_sessions (
   id uuid primary key default gen_random_uuid(),

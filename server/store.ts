@@ -18,16 +18,12 @@ export type MemeRow = {
   id: string;
   title: string;
   description: string;
-  category: string;
   image_path: string;
   width: number;
   height: number;
   is_active: boolean;
-  how_to: string[];
-  people: number | null;
-  props: string[];
-  difficulty: "easy" | "medium" | "hard" | null;
 };
+export const DESCRIPTION_LIMIT = 140;
 export type SessionRow = {
   id: string;
   meme_id: string;
@@ -49,11 +45,7 @@ export type RecreationRow = {
 };
 const metadata = z.object({
   title: z.string().max(160).optional(),
-  caption: z.string().max(2000).optional(),
-  howTo: z.array(z.string()).optional(),
-  people: z.number().int().positive().optional(),
-  props: z.array(z.string()).optional(),
-  difficulty: z.enum(["easy", "medium", "hard"]).optional(),
+  caption: z.string().max(DESCRIPTION_LIMIT).optional(),
 });
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
@@ -167,15 +159,10 @@ export class Store {
           id,
           title: sidecar.title || id.replaceAll("-", " "),
           description: sidecar.caption || "",
-          category: "",
           image_path: file,
           width: image.width || 800,
           height: image.height || 800,
           is_active: true,
-          how_to: sidecar.howTo || [],
-          people: sidecar.people || null,
-          props: sidecar.props || [],
-          difficulty: sidecar.difficulty || null,
         };
       }),
     );
@@ -189,10 +176,6 @@ export class Store {
       id: row.id,
       title: row.title,
       caption: row.description || null,
-      howTo: row.how_to,
-      people: row.people,
-      props: row.props,
-      difficulty: row.difficulty,
       image: { src, width: row.width, height: row.height },
       thumbnail: `${src}${this.db ? "?size=thumb" : ""}`,
     };
@@ -389,28 +372,20 @@ export class Store {
     await this.verifyAdmin(data.session.access_token);
     return { token: data.session.access_token };
   }
-  async createMeme(
-    bytes: Buffer,
-    title: string,
-    description: string,
-    category: string,
-  ) {
+  async createMeme(bytes: Buffer, title: string, description: string) {
     const db = this.requireDb();
     const image = await normalizeImage(bytes);
     const id = randomUUID();
     const imagePath = `${id}/original.jpg`;
     await this.upload("meme-templates", imagePath, image.data);
-    const { error } = await db
-      .from("memes")
-      .insert({
-        id,
-        title,
-        description,
-        category,
-        image_path: imagePath,
-        width: image.width,
-        height: image.height,
-      });
+    const { error } = await db.from("memes").insert({
+      id,
+      title,
+      description,
+      image_path: imagePath,
+      width: image.width,
+      height: image.height,
+    });
     if (error) await this.removeFiles("meme-templates", [imagePath]);
     check(error);
     return { id };
@@ -420,7 +395,6 @@ export class Store {
     patch: {
       title?: string;
       description?: string;
-      category?: string;
       is_active?: boolean;
     },
   ) {

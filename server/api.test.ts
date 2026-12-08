@@ -203,3 +203,33 @@ test("pairing authenticates roles and relays a requested binary still", async ()
     await close();
   }
 });
+
+test("admin meme descriptions are limited to a short blurb", async () => {
+  const { store, url, origin, close } = await fixture();
+  store.verifyAdmin = async () => undefined;
+  const patches: unknown[] = [];
+  store.updateMeme = async (id, patch) => {
+    patches.push(patch);
+  };
+  const patch = (body: unknown) =>
+    fetch(`${url}/api/admin/memes/some-meme`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: origin,
+        Authorization: "Bearer test-admin-token",
+      },
+      body: JSON.stringify(body),
+    });
+  try {
+    assert.equal((await patch({ description: "x".repeat(141) })).status, 400);
+    assert.equal((await patch({ category: "Reaction" })).status, 400);
+    assert.equal(
+      (await patch({ title: "Doge", description: "  Such wow.  " })).status,
+      200,
+    );
+    assert.deepEqual(patches, [{ title: "Doge", description: "Such wow." }]);
+  } finally {
+    await close();
+  }
+});

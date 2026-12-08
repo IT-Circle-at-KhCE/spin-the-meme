@@ -21,9 +21,9 @@ export type GalleryItem = {
 };
 export type AdminMeme = Meme & {
   is_active: boolean;
-  category: string;
   description: string;
 };
+export const DESCRIPTION_LIMIT = 140;
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();

@@ -3,7 +3,7 @@ import express, {
   type RequestHandler,
 } from "express";
 import { z } from "zod";
-import { HttpError, Store } from "./store.ts";
+import { DESCRIPTION_LIMIT, HttpError, Store } from "./store.ts";
 
 export function createApi(
   store: Store,
@@ -176,7 +176,6 @@ export function createApi(
         ...store.toMeme(row),
         is_active: row.is_active,
         description: row.description,
-        category: row.category,
       })),
     ),
   );
@@ -191,22 +190,19 @@ export function createApi(
     const title = z.string().trim().min(1).max(160).parse(req.query.title);
     const description = z
       .string()
-      .max(2000)
+      .trim()
+      .max(DESCRIPTION_LIMIT)
       .default("")
       .parse(req.query.description);
-    const category = z.string().max(100).default("").parse(req.query.category);
     res
       .status(201)
-      .json(
-        await store.createMeme(bytes(req.body), title, description, category),
-      );
+      .json(await store.createMeme(bytes(req.body), title, description));
   });
   app.patch("/admin/memes/:id", async (req, res) => {
     const patch = z
       .object({
         title: z.string().trim().min(1).max(160).optional(),
-        description: z.string().max(2000).optional(),
-        category: z.string().max(100).optional(),
+        description: z.string().trim().max(DESCRIPTION_LIMIT).optional(),
         is_active: z.boolean().optional(),
       })
       .strict()

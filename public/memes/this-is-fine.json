@@ -1,15 +1,4 @@
 {
   "title": "This Is Fine",
-  "caption": "Sitting calmly while everything falls apart.",
-  "howTo": [
-    "Sit at a table with a mug, smiling serenely.",
-    "Surround yourself with chaos: mess, papers, anything.",
-    "A hat completes the look."
-  ],
-  "people": 1,
-  "props": [
-    "Mug",
-    "A messy room"
-  ],
-  "difficulty": "easy"
+  "caption": "Sitting calmly while everything falls apart."
 }

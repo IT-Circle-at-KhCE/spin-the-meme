@@ -1,14 +1,4 @@
 {
   "title": "Evil Kermit",
-  "caption": "Your inner voice, wearing a dark hood.",
-  "howTo": [
-    "Two people face each other in side profile.",
-    "One wears a dark hoodie, hood up, face in shadow.",
-    "The other looks earnest and slightly worried."
-  ],
-  "people": 2,
-  "props": [
-    "Dark hoodie"
-  ],
-  "difficulty": "easy"
+  "caption": "Your inner voice, wearing a dark hood."
 }

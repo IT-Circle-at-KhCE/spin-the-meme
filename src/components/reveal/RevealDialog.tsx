@@ -7,7 +7,6 @@ import confetti from "canvas-confetti";
 import { motion, type Variants } from "motion/react";
 import type { Meme } from "@/lib/meme";
 import type { SoundEngine } from "@/lib/sound";
-import { DifficultyMeter, PeopleIcon } from "../icons";
 import { REVEAL_IMAGE_SIZES } from "./preload";
 import styles from "./RevealDialog.module.css";
 
@@ -78,14 +77,6 @@ function burst(shoot: confetti.CreateTypes) {
     origin: { x: 0.5, y: 0.32 },
     scalar: 0.85,
   });
-}
-
-function peopleLabel(people: number) {
-  return people === 1 ? "Solo" : `${people} people`;
-}
-
-function difficultyLabel(difficulty: string) {
-  return difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
 }
 
 export function RevealDialog({
@@ -249,49 +240,6 @@ export function RevealDialog({
                   <motion.p variants={itemVariants} className={styles.caption}>
                     {meme.caption}
                   </motion.p>
-                )}
-
-                {(meme.people || meme.difficulty) && (
-                  <motion.ul
-                    variants={itemVariants}
-                    className={styles.facts}
-                    aria-label="Details"
-                  >
-                    {meme.people && (
-                      <li>
-                        <PeopleIcon />
-                        {peopleLabel(meme.people)}
-                      </li>
-                    )}
-                    {meme.difficulty && (
-                      <li>
-                        <DifficultyMeter level={meme.difficulty} />
-                        {difficultyLabel(meme.difficulty)}
-                      </li>
-                    )}
-                  </motion.ul>
-                )}
-
-                {meme.howTo.length > 0 && (
-                  <motion.section variants={itemVariants}>
-                    <h3 className={styles.label}>How to recreate it</h3>
-                    <ol className={styles.steps}>
-                      {meme.howTo.map((instruction) => (
-                        <li key={instruction}>{instruction}</li>
-                      ))}
-                    </ol>
-                  </motion.section>
-                )}
-
-                {meme.props.length > 0 && (
-                  <motion.section variants={itemVariants}>
-                    <h3 className={styles.label}>You&rsquo;ll need</h3>
-                    <ul className={styles.props}>
-                      {meme.props.map((prop) => (
-                        <li key={prop}>{prop}</li>
-                      ))}
-                    </ul>
-                  </motion.section>
                 )}
 
                 <motion.div variants={itemVariants} className={styles.actions}>
