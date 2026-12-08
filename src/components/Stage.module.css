@@ -1,0 +1,356 @@
+.wheelArea {
+  position: relative;
+  grid-area: wheel;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+
+.spotlight {
+  position: absolute;
+  inset: 4% 8%;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgba(255, 216, 92, 0.22),
+    transparent 72%
+  );
+}
+
+.wheelFrame {
+  position: relative;
+  width: min(100%, 76vh, 700px);
+}
+
+.wheelSkeleton {
+  aspect-ratio: 1;
+  margin: 5%;
+  border: 2.5px dashed var(--ink-faint);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--card) 0 18%, transparent 18.5%),
+    var(--paper-deep);
+}
+
+.emptyWheel {
+  display: grid;
+  place-content: center;
+  gap: 8px;
+  aspect-ratio: 1;
+  margin: 5%;
+  padding: 18%;
+  border: 2.5px dashed var(--ink-faint);
+  border-radius: 50%;
+  text-align: center;
+  color: var(--ink-soft);
+  background: var(--card);
+}
+
+.emptyWheel p:first-child {
+  font-family: var(--font-hand), cursive;
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--marker);
+}
+
+.controls {
+  grid-area: controls;
+  display: grid;
+  gap: 16px;
+}
+
+.controlRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.spinButton {
+  min-height: 66px;
+  padding: 6px 40px 10px;
+  border: 2.5px solid var(--ink);
+  border-radius: var(--wobbly);
+  font-family: var(--font-hand), cursive;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--card);
+  background: var(--marker);
+  box-shadow: 4px 4px 0 var(--ink);
+  transform: rotate(-1.5deg);
+  cursor: pointer;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease,
+    opacity 0.2s ease;
+}
+
+.spinButton:hover:not(:disabled) {
+  background: var(--marker-deep);
+  transform: rotate(-1.5deg) translate(-1px, -2px);
+  box-shadow: 5px 6px 0 var(--ink);
+}
+
+.spinButton:active:not(:disabled) {
+  transform: rotate(-1.5deg) translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.spinButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border: 2px solid var(--ink);
+  border-radius: 50% 46% 52% 48%;
+  color: var(--ink);
+  background: var(--card);
+  box-shadow: 3px 3px 0 var(--ink);
+  cursor: pointer;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.iconButton:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.iconButton[aria-pressed="false"] {
+  color: var(--ink-faint);
+}
+
+.hint {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.touchHint {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .pointerHint {
+    display: none;
+  }
+
+  .touchHint {
+    display: block;
+  }
+}
+
+.hint kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 0 8px;
+  font-family: var(--font-type), monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  border-bottom-width: 3px;
+  border-radius: 5px;
+}
+
+.recent {
+  position: relative;
+  grid-area: recent;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-height: 0;
+  margin-top: 18px;
+  padding: 30px 22px 20px;
+  background-color: var(--card);
+  background-image: linear-gradient(
+    transparent 31px,
+    rgba(78, 116, 146, 0.22) 31px,
+    rgba(78, 116, 146, 0.22) 32px
+  );
+  background-size: 100% 32px;
+  background-position: 0 14px;
+  box-shadow: var(--shadow-soft);
+  transform: rotate(0.6deg);
+}
+
+.recent::before {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 28px;
+  width: 110px;
+  height: 30px;
+  background: var(--tape-pink);
+  transform: rotate(-4deg);
+  clip-path: polygon(
+    2% 0,
+    98% 0,
+    100% 25%,
+    97% 50%,
+    100% 75%,
+    98% 100%,
+    2% 100%,
+    0 75%,
+    3% 50%,
+    0 25%
+  );
+}
+
+.recentHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.recentHeader h2 {
+  font-size: 32px;
+  color: var(--ink);
+}
+
+.progress {
+  font-family: var(--font-hand), cursive;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--marker);
+}
+
+.empty {
+  font-family: var(--font-hand), cursive;
+  font-size: 23px;
+  color: var(--ink-soft);
+}
+
+.history {
+  display: grid;
+  gap: 2px;
+  max-height: 336px;
+  margin: 0 -8px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.history li {
+  animation: enter 420ms var(--ease-out-quint) both;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+.historyItem {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.historyItem:hover:not(:disabled) .historyTitle {
+  background: linear-gradient(
+    transparent 55%,
+    var(--highlight) 55%,
+    var(--highlight) 92%,
+    transparent 92%
+  );
+}
+
+.historyItem:disabled {
+  cursor: default;
+}
+
+.historyThumb {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  padding: 3px;
+  object-fit: cover;
+  background: white;
+  box-shadow: 0 1px 3px rgba(60, 42, 20, 0.3);
+}
+
+.history li:nth-child(odd) .historyThumb {
+  transform: rotate(-4deg);
+}
+
+.history li:nth-child(even) .historyThumb {
+  transform: rotate(3deg);
+}
+
+.historyText {
+  display: grid;
+  min-width: 0;
+}
+
+.historyTitle {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-hand), cursive;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.historyMeta {
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 960px) {
+  .wheelFrame {
+    width: min(100%, 62vh, 560px);
+  }
+
+  .controls {
+    justify-items: center;
+    text-align: center;
+  }
+
+  .recent {
+    justify-self: center;
+    width: min(100%, 520px);
+  }
+}
+
+@media (max-width: 520px) {
+  .recent {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .history li {
+    animation: none;
+  }
+}

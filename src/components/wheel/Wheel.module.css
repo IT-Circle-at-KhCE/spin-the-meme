@@ -1,0 +1,84 @@
+.wheel {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  container-type: inline-size;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+.canvas[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.wheel[data-locked="true"] .canvas {
+  cursor: default;
+}
+
+.hub {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0.6cqi solid var(--ink);
+  border-radius: 50%;
+  color: var(--ink);
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      transparent 58%,
+      rgba(43, 38, 34, 0.08) 59%,
+      transparent 63%
+    ),
+    var(--card);
+  box-shadow:
+    0 0 0 1.2cqi var(--kraft),
+    0 0 0 1.6cqi var(--ink),
+    0.8cqi 1.4cqi 0 1.6cqi rgba(43, 38, 34, 0.22);
+  transform: translate(-50%, -50%) rotate(-4deg);
+  transition: transform 200ms var(--ease-out-quint);
+  cursor: pointer;
+}
+
+.hub:hover:not(:disabled) {
+  transform: translate(-50%, -50%) rotate(-4deg) scale(1.06);
+}
+
+.hub:active:not(:disabled) {
+  transform: translate(-50%, -50%) rotate(-4deg) scale(0.95);
+  transition-duration: 80ms;
+}
+
+.hub:disabled {
+  cursor: default;
+}
+
+.hub:focus-visible {
+  outline: 3px dashed var(--pen);
+  outline-offset: 2.4cqi;
+}
+
+.hubLabel {
+  font-family: var(--font-hand), cursive;
+  font-size: 7.4cqi;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--marker);
+  transition: opacity 240ms ease;
+}
+
+.hub:disabled .hubLabel {
+  opacity: 0.4;
+}

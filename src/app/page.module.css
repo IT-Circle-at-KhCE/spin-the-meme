@@ -1,0 +1,122 @@
+.main {
+  display: grid;
+  grid-template-columns: minmax(300px, 440px) minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas:
+    "intro wheel"
+    "controls wheel"
+    "recent wheel";
+  column-gap: clamp(32px, 5vw, 88px);
+  row-gap: 34px;
+  align-items: start;
+}
+
+.intro {
+  position: relative;
+  grid-area: intro;
+  padding-top: clamp(8px, 4vh, 48px);
+}
+
+.eyebrow {
+  display: inline-block;
+  margin-bottom: 22px;
+  padding: 4px 14px 3px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--card);
+  background: var(--ink);
+  transform: rotate(-1.5deg);
+  box-shadow: 2px 2px 0 var(--marker);
+}
+
+.title {
+  font-size: clamp(60px, 6.6vw, 96px);
+  line-height: 0.9;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.accent {
+  position: relative;
+  display: inline-block;
+  color: var(--marker);
+  transform: rotate(-2deg);
+}
+
+.underline {
+  position: absolute;
+  left: -2%;
+  bottom: -14px;
+  width: 104%;
+  height: 18px;
+  color: var(--ink);
+}
+
+.lede {
+  max-width: 36ch;
+  margin-top: 30px;
+  font-size: 16.5px;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.note {
+  position: absolute;
+  right: -40px;
+  bottom: -72px;
+  font-family: var(--font-hand), cursive;
+  font-size: 30px;
+  font-weight: 600;
+  color: var(--pen);
+  transform: rotate(-6deg);
+  pointer-events: none;
+}
+
+.arrow {
+  position: absolute;
+  top: 14px;
+  right: -86px;
+  width: 92px;
+  height: 70px;
+  transform: rotate(-14deg);
+}
+
+@media (max-width: 1100px) {
+  .note {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "intro"
+      "wheel"
+      "controls"
+      "recent";
+    row-gap: 28px;
+  }
+
+  .intro {
+    padding-top: 0;
+    text-align: center;
+  }
+
+  .lede {
+    margin-inline: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .title {
+    font-size: 54px;
+  }
+
+  .lede {
+    font-size: 15px;
+  }
+}

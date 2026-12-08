@@ -1,0 +1,145 @@
+:root {
+  --paper: #f3ecdb;
+  --paper-deep: #e9dfc6;
+  --card: #fffcf4;
+  --kraft: #c9a271;
+  --kraft-deep: #a98252;
+  --ink: #2b2622;
+  --ink-soft: #5b5248;
+  --ink-faint: #8a7f72;
+  --rule: rgba(43, 38, 34, 0.16);
+  --grid: rgba(78, 116, 146, 0.13);
+  --grid-major: rgba(78, 116, 146, 0.24);
+  --marker: #c8412b;
+  --marker-deep: #9f2f1c;
+  --pen: #2c4a7e;
+  --mustard: #e9c45a;
+  --highlight: rgba(255, 216, 92, 0.72);
+  --sticky: #fbe8a0;
+  --mint: #cfe5d6;
+  --blush: #f5d3cb;
+  --tape: rgba(236, 220, 150, 0.84);
+  --tape-pink: rgba(242, 186, 176, 0.84);
+  --tape-blue: rgba(170, 202, 222, 0.84);
+  --shadow-soft:
+    0 1px 2px rgba(60, 42, 20, 0.12), 0 8px 18px -6px rgba(60, 42, 20, 0.22);
+  --shadow-lift:
+    0 2px 4px rgba(60, 42, 20, 0.14), 0 18px 34px -10px rgba(60, 42, 20, 0.32);
+  --wobbly: 255px 14px 225px 16px / 16px 225px 14px 255px;
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+body {
+  min-height: 100dvh;
+  overflow-x: hidden;
+  font-family: var(--font-type), "Courier New", monospace;
+  font-size: 15.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(var(--grid-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size:
+    120px 120px,
+    120px 120px,
+    24px 24px,
+    24px 24px;
+  background-position: -1px -1px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+body::before {
+  background:
+    radial-gradient(
+      ellipse 85% 80% at 50% 45%,
+      transparent 58%,
+      rgba(132, 92, 40, 0.2) 100%
+    ),
+    radial-gradient(
+      circle at 9% 14%,
+      rgba(168, 124, 60, 0.11),
+      transparent 16%
+    ),
+    radial-gradient(
+      circle at 92% 78%,
+      rgba(168, 124, 60, 0.09),
+      transparent 13%
+    ),
+    radial-gradient(circle at 74% 6%, rgba(168, 124, 60, 0.07), transparent 9%),
+    radial-gradient(
+      circle at 22% 88%,
+      rgba(168, 124, 60, 0.07),
+      transparent 11%
+    );
+}
+
+body::after {
+  opacity: 0.22;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.36 0 0 0 0 0.24 0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-hand), cursive;
+  font-weight: 700;
+  line-height: 1;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+img,
+canvas {
+  display: block;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2.5px dashed var(--pen);
+  outline-offset: 4px;
+}
+
+::selection {
+  color: var(--ink);
+  background: var(--highlight);
+}
