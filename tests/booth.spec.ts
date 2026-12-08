@@ -19,6 +19,30 @@ async function openBooth(page: Page) {
   await spinForMeme(page);
 }
 
+test("recreating from the home page leaves the booth scrollable", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Spin the wheel", exact: true })
+    .first()
+    .click();
+  await page
+    .getByRole("button", { name: "Recreate this meme" })
+    .click({ timeout: 15000 });
+  await expect(page).toHaveURL(/\/booth\?meme=/);
+  await expect(
+    page.getByRole("heading", { name: "Your turn to be the meme." }),
+  ).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.mouse.move(400, 400);
+  await page.mouse.wheel(0, 900);
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(0);
+});
+
 test("capture, retake, private download and reset do not upload a photo", async ({
   page,
 }) => {

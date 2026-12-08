@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import confetti from "canvas-confetti";
@@ -95,9 +95,10 @@ export function RevealDialog({
   const theatrical = mode === "reveal" && !reducedMotion;
   const [revealed, setRevealed] = useState(!theatrical);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
   }, []);
 
   useEffect(() => {
