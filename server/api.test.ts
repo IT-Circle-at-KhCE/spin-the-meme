@@ -204,6 +204,89 @@ test("pairing authenticates roles and relays a requested binary still", async ()
   }
 });
 
+test("admin sessions persist in http-only cookies and refresh transparently", async () => {
+  const { store, url, origin, close } = await fixture();
+  let validAccess = "access-1";
+  let refreshCalls = 0;
+  store.login = async () => ({
+    accessToken: "access-1",
+    refreshToken: "refresh-1",
+  });
+  store.verifyAdmin = async (token) => {
+    if (token !== validAccess) throw new HttpError(401, "Please sign in.");
+  };
+  store.refresh = async (token) => {
+    refreshCalls++;
+    if (token !== "refresh-1") throw new HttpError(401, "Session ended.");
+    return { accessToken: "access-2", refreshToken: "refresh-2" };
+  };
+  const cookieHeader = (response: Response) =>
+    response.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(";")[0])
+      .join("; ");
+  try {
+    assert.equal((await fetch(`${url}/api/admin/session`)).status, 401);
+
+    const login = await fetch(`${url}/api/admin/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: "op@booth.test", password: "secret" }),
+    });
+    assert.equal(login.status, 200);
+    assert.deepEqual(await login.json(), { ok: true });
+    const issued = login.headers.getSetCookie();
+    assert.equal(issued.length, 2);
+    for (const cookie of issued) {
+      assert.match(cookie, /HttpOnly/);
+      assert.match(cookie, /SameSite=Strict/);
+      assert.match(cookie, /Path=\/api\/admin/);
+      assert.match(cookie, /Max-Age=604800/);
+    }
+    const cookies = cookieHeader(login);
+
+    const current = await fetch(`${url}/api/admin/session`, {
+      headers: { Cookie: cookies },
+    });
+    assert.equal(current.status, 200);
+    assert.equal(current.headers.getSetCookie().length, 0);
+
+    validAccess = "access-2";
+    const refreshed = await Promise.all(
+      [0, 1, 2].map(() =>
+        fetch(`${url}/api/admin/session`, { headers: { Cookie: cookies } }),
+      ),
+    );
+    for (const response of refreshed) {
+      assert.equal(response.status, 200);
+      assert.equal(
+        cookieHeader(response),
+        "stm_admin_access=access-2; stm_admin_refresh=refresh-2",
+      );
+    }
+    assert.equal(refreshCalls, 1);
+
+    const logout = await fetch(`${url}/api/admin/logout`, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: cookieHeader(refreshed[0]) },
+    });
+    assert.equal(logout.status, 200);
+    for (const cookie of logout.headers.getSetCookie())
+      assert.match(cookie, /Expires=Thu, 01 Jan 1970/);
+
+    const revoked = await fetch(`${url}/api/admin/session`, {
+      headers: {
+        Cookie: "stm_admin_access=stale; stm_admin_refresh=revoked",
+      },
+    });
+    assert.equal(revoked.status, 401);
+    for (const cookie of revoked.headers.getSetCookie())
+      assert.match(cookie, /Expires=Thu, 01 Jan 1970/);
+  } finally {
+    await close();
+  }
+});
+
 test("admin meme descriptions are limited to a short blurb", async () => {
   const { store, url, origin, close } = await fixture();
   store.verifyAdmin = async () => undefined;
@@ -217,7 +300,7 @@ test("admin meme descriptions are limited to a short blurb", async () => {
       headers: {
         "Content-Type": "application/json",
         Origin: origin,
-        Authorization: "Bearer test-admin-token",
+        Cookie: "stm_admin_access=ok",
       },
       body: JSON.stringify(body),
     });

@@ -1,9 +1,52 @@
 import express, {
+  type CookieOptions,
   type ErrorRequestHandler,
+  type Request,
   type RequestHandler,
+  type Response,
 } from "express";
 import { z } from "zod";
-import { DESCRIPTION_LIMIT, HttpError, Store } from "./store.ts";
+import {
+  DESCRIPTION_LIMIT,
+  HttpError,
+  Store,
+  type SessionTokens,
+} from "./store.ts";
+
+export const ACCESS_COOKIE = "stm_admin_access";
+export const REFRESH_COOKIE = "stm_admin_refresh";
+const sessionCookie: CookieOptions = {
+  httpOnly: true,
+  sameSite: "strict",
+  secure: process.env.NODE_ENV === "production",
+  path: "/api/admin",
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+};
+
+export function readCookie(req: Request, name: string) {
+  for (const part of req.headers.cookie?.split(";") ?? []) {
+    const separator = part.indexOf("=");
+    if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(separator + 1).trim()) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+function setSession(res: Response, tokens: SessionTokens) {
+  res.cookie(ACCESS_COOKIE, tokens.accessToken, sessionCookie);
+  res.cookie(REFRESH_COOKIE, tokens.refreshToken, sessionCookie);
+}
+
+function clearSession(res: Response) {
+  res.clearCookie(ACCESS_COOKIE, sessionCookie);
+  res.clearCookie(REFRESH_COOKIE, sessionCookie);
+}
+
+const isUnauthorized = (error: unknown) =>
+  error instanceof HttpError && error.status === 401;
 
 export function createApi(
   store: Store,
@@ -55,22 +98,35 @@ export function createApi(
     .max(160)
     .regex(/^[a-zA-Z0-9_-]+$/);
   const page = z.coerce.number().int().min(0).max(10000).default(0);
+  const refreshing = new Map<string, Promise<SessionTokens>>();
+  function refreshSession(refreshToken: string) {
+    let pending = refreshing.get(refreshToken);
+    if (!pending) {
+      pending = store.refresh(refreshToken);
+      refreshing.set(refreshToken, pending);
+      const forget = () =>
+        setTimeout(() => refreshing.delete(refreshToken), 10000).unref();
+      pending.then(forget, forget);
+    }
+    return pending;
+  }
   const admin: RequestHandler = async (req, res, next) => {
     try {
-      await store.verifyAdmin(
-        z
-          .string()
-          .min(10)
-          .max(10000)
-          .parse(req.headers.authorization?.replace(/^Bearer /, "")),
-      );
+      const accessToken = readCookie(req, ACCESS_COOKIE);
+      try {
+        if (!accessToken) throw new HttpError(401, "Please sign in.");
+        await store.verifyAdmin(accessToken);
+      } catch (error) {
+        const refreshToken = readCookie(req, REFRESH_COOKIE);
+        if (!isUnauthorized(error) || !refreshToken) throw error;
+        const tokens = await refreshSession(refreshToken);
+        await store.verifyAdmin(tokens.accessToken);
+        setSession(res, tokens);
+      }
       next();
     } catch (error) {
-      next(
-        error instanceof z.ZodError
-          ? new HttpError(401, "Please sign in.")
-          : error,
-      );
+      if (isUnauthorized(error)) clearSession(res);
+      next(error);
     }
   };
   function bytes(body: unknown) {
@@ -167,9 +223,17 @@ export function createApi(
         password: z.string().min(1).max(256),
       })
       .parse(req.body);
-    res.json(await store.login(body.email, body.password));
+    setSession(res, await store.login(body.email, body.password));
+    res.json({ ok: true });
+  });
+  app.post("/admin/logout", async (req, res) => {
+    const accessToken = readCookie(req, ACCESS_COOKIE);
+    if (accessToken && store.db) await store.logout(accessToken);
+    clearSession(res);
+    res.json({ ok: true });
   });
   app.use("/admin", admin);
+  app.get("/admin/session", (req, res) => res.json({ ok: true }));
   app.get("/admin/memes", async (req, res) =>
     res.json(
       (await store.memes(true)).map((row) => ({

@@ -78,7 +78,7 @@ npm run seed
 
 Database template IDs are UUIDs. Local-only templates use filename IDs until seeded. The wheel fetches the current active catalog through the backend, so the booth respects admin activation settings. A previously open wheel may contain a recently deactivated template; assignment rejects it and offers a fresh turn.
 
-Admin login validates the password through Supabase Auth. Every admin request verifies the access token and checks `admin_users` server-side. The token stays in browser memory; refreshing or token expiry requires signing in again. Deleting an account from `admin_users` revokes admin access on the next request.
+Admin login validates the password through Supabase Auth. The server keeps the Supabase access and refresh tokens in `HttpOnly`, `SameSite=Strict` cookies scoped to `/api/admin` (also `Secure` in production), so the session survives page changes and reloads for up to seven days without exposing tokens to page scripts. Every admin request verifies the access token and checks `admin_users` server-side; an expired access token is refreshed transparently. Signing out clears the cookies and revokes the Supabase session. Deleting an account from `admin_users` revokes admin access on the next request.
 
 A template referenced by sessions cannot be deleted; deactivate it instead. Moderation never overrides missing consent. Images are served through authorization-checked backend endpoints, not public bucket links. Hiding an image blocks subsequent gallery/image requests; it cannot recall a copy someone already downloaded.
 

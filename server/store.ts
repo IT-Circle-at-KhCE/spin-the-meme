@@ -23,6 +23,10 @@ export type MemeRow = {
   height: number;
   is_active: boolean;
 };
+export type SessionTokens = {
+  accessToken: string;
+  refreshToken: string;
+};
 export const DESCRIPTION_LIMIT = 140;
 export type SessionRow = {
   id: string;
@@ -356,21 +360,42 @@ export class Store {
     if (!admin)
       throw new HttpError(403, "This account does not have admin access.");
   }
-  async login(email: string, password: string) {
+  private authClient() {
     this.requireDb();
-    const auth = createClient(
+    return createClient(
       process.env.SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
       { auth: { persistSession: false, autoRefreshToken: false } },
-    );
-    const { data, error } = await auth.auth.signInWithPassword({
+    ).auth;
+  }
+  async login(email: string, password: string): Promise<SessionTokens> {
+    const { data, error } = await this.authClient().signInWithPassword({
       email,
       password,
     });
     if (error || !data.session)
       throw new HttpError(401, "Email or password is incorrect.");
     await this.verifyAdmin(data.session.access_token);
-    return { token: data.session.access_token };
+    return {
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+    };
+  }
+  async refresh(refreshToken: string): Promise<SessionTokens> {
+    const { data, error } = await this.authClient().refreshSession({
+      refresh_token: refreshToken,
+    });
+    if (error || !data.session)
+      throw new HttpError(401, "Your session ended. Please sign in again.");
+    return {
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+    };
+  }
+  async logout(accessToken: string) {
+    await this.requireDb()
+      .auth.admin.signOut(accessToken, "local")
+      .catch(() => undefined);
   }
   async createMeme(bytes: Buffer, title: string, description: string) {
     const db = this.requireDb();
