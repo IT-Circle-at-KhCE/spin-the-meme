@@ -1,6 +1,6 @@
 # Spin the Meme
 
-A college-fair photo booth: spin for a meme, recreate it in front of a phone camera, capture from the laptop, and download a side-by-side composition. The responsive Meme Wall lets participants find, share, and download approved photos on their phones.
+A college-fair photo booth: spin for a meme, recreate it in front of a phone camera, capture from the laptop, and download a story-ready photo with the original stacked above the recreation. The responsive Meme Wall lets participants find, share, and download approved photos on their phones.
 
 ## Run locally
 
@@ -12,9 +12,9 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open http://localhost:3000. The custom Node/Express server serves Next.js, `/api`, and `/ws/camera` on the same port. Use these scripts rather than `next dev` or `next start` directly; the stock Next server does not include the camera or backend APIs.
+Open http://localhost:3000. This is a standard Next.js app: pages and the backend API (one route handler at `src/app/api/[...path]/route.ts`, backed by `server/`) run in the same Next server, locally or on Vercel. There is no custom server or WebSocket.
 
-Without Supabase, the booth uses the 35 bundled templates and short-lived in-memory sessions. Phone pairing, capture, composition, retakes, and local downloads work. Publishing and admin tools remain unavailable; there is no pretend persistence. Restarting the server clears local sessions and pairings. Private photos stay in the browser and are never uploaded by the UI.
+Without Supabase, local development uses the 35 bundled templates with in-memory booth sessions and camera pairings. Phone pairing, capture, composition, retakes, and local downloads work. Publishing and admin tools remain unavailable; there is no pretend persistence. Restarting the dev server clears local sessions and pairings. Deployments require Supabase, because serverless instances do not share memory.
 
 ## Pages and participant flow
 
@@ -31,17 +31,16 @@ A raw camera image is held only during composition, never uploaded. The output i
 
 ## Phone pairing and HTTPS
 
-1. Give the application an HTTPS address reachable from both devices. For rehearsal, an HTTPS tunnel to port 3000 is an option. For the event, use a persistent Node host behind an HTTPS reverse proxy.
-2. Set `APP_ORIGIN` to that exact public origin, without a path, and restart the server. Open that origin on the laptop before creating the QR code.
-3. Click **Connect phone camera**. Scan the QR code on the phone, select front or back camera, and tap **Connect camera** to grant permission.
-4. Keep the camera page visible and the phone unlocked. A screen wake lock is requested when the browser supports it.
-5. Confirm that the laptop displays the live stream before capturing.
+1. Open the booth through an HTTPS address reachable from both devices, such as the Vercel deployment. For local rehearsal, an HTTPS tunnel to port 3000 works.
+2. Click **Connect phone camera**. Scan the QR code on the phone, select front or back camera, and tap **Connect camera** to grant permission.
+3. Keep the camera page visible and the phone unlocked. A screen wake lock is requested when the browser supports it.
+4. Confirm that the laptop displays the live stream before capturing.
 
 A phone cannot use the laptop's `localhost` address. Plain HTTP on a LAN IP is not a secure camera context. A tunnel secures the page and signaling, but does not by itself guarantee WebRTC connectivity.
 
-The QR contains a 256-bit phone credential in the URL fragment, which is not sent in the HTTP page request or referrer. The laptop uses a separate credential. Unused pairings expire after five minutes; paired rooms expire after eight hours. Only one phone and one laptop can join a room. Server heartbeat detects dead connections. A disconnect stops camera tracks and closes peer connections. Refreshing either page may require creating and scanning a fresh code.
+The QR contains a 256-bit phone credential in the URL fragment, which is not sent in the HTTP page request or referrer. The laptop uses a separate credential; only SHA-256 hashes are stored. Signaling is plain HTTPS: the phone posts one WebRTC offer, the laptop polls for it and posts one answer, and each description can be written only once. Unused pairing codes expire after five minutes. Refreshing either page requires a fresh code.
 
-Video uses WebRTC. Capture commands use WebSocket; the phone returns a JPEG as binary data prefixed with the capture request UUID, not a base64 JSON string. Transfers are limited to 4 MB and capture requests time out. The `CameraConnection` interface keeps transport separate from the UI.
+Once connected, the devices talk directly. Video uses a WebRTC media track, and capture commands and the captured JPEG travel over an ordered WebRTC data channel in 16 KB chunks, prefixed by the capture request UUID, so the raw photo never passes through the server. Transfers are limited to 4 MB, checked for a JPEG signature, and capture requests time out. Closing either page closes the channel and the other side reports the disconnect. The `CameraConnection` interface keeps transport separate from the UI.
 
 ### STUN and TURN
 
@@ -59,8 +58,8 @@ If the phone cannot connect, select **Use laptop / USB camera**. Attach the USB 
 
 No Supabase project is provisioned by this repository. Create one, then:
 
-1. Run `supabase/schema.sql` in its SQL editor. It creates metadata tables, the admin allowlist, publication constraints, the atomic submission function, indexes, and two private storage buckets. Tables have RLS enabled, no browser access grants, and no public storage policies.
-2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` or the host's secret settings. The service-role key is read only by the Node backend and seed command. No client key is needed because access goes through the backend.
+1. Run `supabase/schema.sql` in its SQL editor. It creates metadata tables, camera pairings, the admin allowlist, publication constraints, the atomic submission function, indexes, and two private storage buckets. Tables have RLS enabled, no browser access grants, and no public storage policies.
+2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` or the host's secret settings. The service-role key is read only by the server-side API route and seed command. No client key is needed because access goes through the backend.
 3. Create an operator email/password account in Supabase Auth. Copy its user UUID and grant access in the SQL editor:
 
 ```sql
@@ -82,11 +81,22 @@ Admin login validates the password through Supabase Auth. The server keeps the S
 
 A template referenced by sessions cannot be deleted; deactivate it instead. Moderation never overrides missing consent. Images are served through authorization-checked backend endpoints, not public bucket links. Hiding an image blocks subsequent gallery/image requests; it cannot recall a copy someone already downloaded.
 
-Submission retries are idempotent per booth session. PostgreSQL locks the session row and allows only one recreation, with atomic session completion. Session secrets are stored only as SHA-256 hashes and expire after 30 minutes. Uploads are decoded with Sharp, limited to 8 MB/25 megapixels, restricted to non-animated JPEG/PNG/WebP, and re-encoded without metadata.
+Submission retries are idempotent per booth session. PostgreSQL locks the session row and allows only one recreation, with atomic session completion. Session secrets are stored only as SHA-256 hashes and expire after 30 minutes. Uploads are decoded with Sharp, limited to 4 MB/25 megapixels (to fit serverless request limits; the admin page downscales larger templates in the browser first), restricted to non-animated JPEG/PNG/WebP, and re-encoded without metadata.
 
 ## Deployment
 
-Use one persistent Node process with WebSocket support. Pairing and rate-limit state are in memory; multiple replicas are not supported. The database and image storage are persistent in Supabase.
+### Vercel
+
+1. Push the repository to GitHub and import it in Vercel. The Next.js preset needs no extra configuration.
+2. In **Settings → Environment Variables**, set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and optionally `ICE_SERVERS`. Do not prefix them with `NEXT_PUBLIC_`.
+3. Run the current `supabase/schema.sql` in the Supabase SQL editor. It is idempotent, so re-running it on an existing project adds the `camera_pairings` table without touching existing data.
+4. Deploy, then open the production URL on the laptop and pair the phone from there.
+
+Writes are accepted only from the page's own origin (including `X-Forwarded-Host` behind a proxy), so preview and production URLs each work for themselves. Rate limiting is in memory per serverless instance and therefore best effort; add Vercel Firewall rate limits for stricter control. Template images are cacheable at the CDN for a day; participant photos and every other response are `no-store`.
+
+### Other hosts
+
+Any host that runs a Node.js server works:
 
 ```bash
 npm ci
@@ -94,38 +104,4 @@ npm run build
 npm start
 ```
 
-Set `APP_ORIGIN=https://your-booth-domain.example` in production. Terminate TLS at your host/reverse proxy and forward HTTP and WebSocket upgrades to `PORT` (3000 by default). The application rejects a production origin that is not HTTPS. Stock serverless Next-only hosting cannot run this custom signaling server.
-
-Set `TRUST_PROXY_HOPS` to the actual number of trusted proxies in front of Node (usually `1` for a single reverse proxy). Leave it at `0` when directly connected. Keep Node's port inaccessible from the public internet when trusting forwarded headers. Configure proxy upload limits at least 8 MB and WebSocket idle timeouts above 60 seconds. Keep one stable public origin; POST and WebSocket requests from other origins are rejected.
-
-The root layout uses Google fonts during build, so the build environment needs access or a populated font cache. No participant photos or credentials belong in source control.
-
-## Verification
-
-```bash
-npm test
-npm run typecheck
-npm run lint
-npm run build
-npx playwright install chromium
-npm run test:e2e
-```
-
-Unit/integration tests cover wheel logic, legal booth transitions, image fitting/validation, session access/expiry, camera authentication and binary transfer, consent filtering, and PostgreSQL constraints/idempotency using embedded PostgreSQL. Playwright uses a synthetic browser camera to exercise actual WebRTC signaling, capture, retake, download, reset, disconnect recovery, and narrow layouts. The mobile populated-gallery test uses API fixtures; it does not prove a live Supabase deployment.
-
-For an existing Chromium installation, set `TEST_CHROMIUM_PATH` to its executable when running browser tests.
-
-## Event rehearsal and operations
-
-Software checks are not a real-device rehearsal. Before accepting participants:
-
-- Test the intended phone browser and laptop together on the actual event network and public HTTPS origin.
-- Check permission denial/retry, both camera directions, live preview, ten consecutive captures, portrait/landscape templates, retake, and full-resolution downloads.
-- Close or refresh each device, interrupt Wi-Fi, and confirm a fresh pairing restores operation.
-- Verify private completion makes no upload, pending submissions stay hidden, approved photos appear, and hiding/deleting removes access.
-- Scan the Meme Wall link with a second phone and test downloading/sharing on Android Chrome and iOS Safari as applicable.
-- Test upload retry and rapid repeated clicks; confirm one recreation per session.
-- Run a one-hour rehearsal, keep both devices powered, disable screen auto-lock if wake lock is unavailable, and have a USB/laptop camera ready.
-- Use admin moderation throughout the event. Agree on a post-event deletion date; no automatic retention job is enabled. Delete recreation files through the admin interface before removing related database records.
-
-The local download-only flow needs no Supabase, but public photo distribution requires the Supabase setup and HTTPS deployment above.
+Serve it over HTTPS with Supabase configured. Configure proxy upload limits of at least 4 MB.

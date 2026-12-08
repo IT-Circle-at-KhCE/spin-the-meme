@@ -24,6 +24,7 @@ export type AdminMeme = Meme & {
   description: string;
 };
 export const DESCRIPTION_LIMIT = 140;
+export const UPLOAD_LIMIT = 4 * 1024 * 1024;
 
 export class ApiError extends Error {
   status: number;

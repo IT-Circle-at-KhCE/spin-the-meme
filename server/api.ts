@@ -1,30 +1,92 @@
-import express, {
-  type CookieOptions,
-  type ErrorRequestHandler,
-  type Request,
-  type RequestHandler,
-  type Response,
-} from "express";
+import { randomInt } from "node:crypto";
+import sharp from "sharp";
 import { z } from "zod";
+import { Pairings, SDP_LIMIT } from "./pairing.ts";
 import {
   DESCRIPTION_LIMIT,
   HttpError,
   Store,
+  UPLOAD_LIMIT,
   type SessionTokens,
 } from "./store.ts";
 
 export const ACCESS_COOKIE = "stm_admin_access";
 export const REFRESH_COOKIE = "stm_admin_refresh";
-const sessionCookie: CookieOptions = {
-  httpOnly: true,
-  sameSite: "strict",
-  secure: process.env.NODE_ENV === "production",
-  path: "/api/admin",
-  maxAge: 7 * 24 * 60 * 60 * 1000,
+const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
+const JSON_LIMIT = 16 * 1024;
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const TEMPLATE_CACHE = "public, max-age=86400, s-maxage=86400";
+
+type Context = {
+  request: Request;
+  url: URL;
+  params: Record<string, string>;
+  cookies: string[];
+};
+type Handler = (context: Context) => unknown;
+type Route = {
+  method: string;
+  segments: string[];
+  admin: boolean;
+  handler: Handler;
 };
 
-export function readCookie(req: Request, name: string) {
-  for (const part of req.headers.cookie?.split(";") ?? []) {
+const uuid = z.uuid();
+const memeId = z
+  .string()
+  .min(1)
+  .max(160)
+  .regex(/^[a-zA-Z0-9_-]+$/);
+const page = z.coerce.number().int().min(0).max(10000).default(0);
+const secret = z
+  .string()
+  .length(64)
+  .regex(/^[0-9a-f]+$/);
+const iceServerList = z.array(
+  z.object({
+    urls: z.union([z.string(), z.array(z.string())]),
+    username: z.string().optional(),
+    credential: z.string().optional(),
+  }),
+);
+
+const json = (value: unknown, status = 200) => Response.json(value, { status });
+
+const jpeg = (bytes: Buffer, headers: Record<string, string> = {}) =>
+  new Response(new Uint8Array(bytes), {
+    headers: { "Content-Type": "image/jpeg", ...headers },
+  });
+
+const isUnauthorized = (error: unknown) =>
+  error instanceof HttpError && error.status === 401;
+
+const firstHeader = (request: Request, name: string) =>
+  request.headers.get(name)?.split(",")[0].trim() || undefined;
+
+const query = (url: URL, name: string) =>
+  url.searchParams.get(name) ?? undefined;
+
+function isHttps(request: Request) {
+  return (
+    new URL(request.url).protocol === "https:" ||
+    firstHeader(request, "x-forwarded-proto") === "https"
+  );
+}
+
+export function sameOrigin(request: Request) {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  const url = new URL(request.url);
+  const host = firstHeader(request, "x-forwarded-host");
+  const protocol =
+    firstHeader(request, "x-forwarded-proto") ?? url.protocol.slice(0, -1);
+  return (
+    origin === url.origin || (!!host && origin === `${protocol}://${host}`)
+  );
+}
+
+export function readCookie(request: Request, name: string) {
+  for (const part of request.headers.get("cookie")?.split(";") ?? []) {
     const separator = part.indexOf("=");
     if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
     try {
@@ -35,70 +97,136 @@ export function readCookie(req: Request, name: string) {
   }
 }
 
-function setSession(res: Response, tokens: SessionTokens) {
-  res.cookie(ACCESS_COOKIE, tokens.accessToken, sessionCookie);
-  res.cookie(REFRESH_COOKIE, tokens.refreshToken, sessionCookie);
+function sessionCookie(request: Request, name: string, value: string) {
+  const expiry = value
+    ? `Max-Age=${SESSION_MAX_AGE}`
+    : "Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  return `${name}=${encodeURIComponent(value)}; Path=/api/admin; ${expiry}; HttpOnly; SameSite=Strict${isHttps(request) ? "; Secure" : ""}`;
 }
 
-function clearSession(res: Response) {
-  res.clearCookie(ACCESS_COOKIE, sessionCookie);
-  res.clearCookie(REFRESH_COOKIE, sessionCookie);
+function setSession(context: Context, tokens: SessionTokens) {
+  context.cookies.push(
+    sessionCookie(context.request, ACCESS_COOKIE, tokens.accessToken),
+    sessionCookie(context.request, REFRESH_COOKIE, tokens.refreshToken),
+  );
 }
 
-const isUnauthorized = (error: unknown) =>
-  error instanceof HttpError && error.status === 401;
+function clearSession(context: Context) {
+  context.cookies.push(
+    sessionCookie(context.request, ACCESS_COOKIE, ""),
+    sessionCookie(context.request, REFRESH_COOKIE, ""),
+  );
+}
 
-export function createApi(
-  store: Store,
-  createPairing: () => unknown,
-  originAllowed: (origin: string | undefined) => boolean,
-) {
-  const app = express.Router();
+async function readBytes(request: Request, limit: number, tooLarge: string) {
+  if (Number(request.headers.get("content-length") || 0) > limit)
+    throw new HttpError(413, tooLarge);
+  const bytes = Buffer.from(await request.arrayBuffer());
+  if (bytes.length > limit) throw new HttpError(413, tooLarge);
+  return bytes;
+}
+
+async function readJson(request: Request, limit = JSON_LIMIT) {
+  const text = (
+    await readBytes(request, limit, "That request is too large.")
+  ).toString("utf8");
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new HttpError(400, "Please check the information and try again.");
+  }
+}
+
+async function readImage(request: Request) {
+  const type = request.headers.get("content-type")?.split(";")[0].trim();
+  if (!type || !IMAGE_TYPES.includes(type))
+    throw new HttpError(415, "Choose a JPEG, PNG, or WebP image.");
+  return readBytes(request, UPLOAD_LIMIT, "Choose an image smaller than 4 MB.");
+}
+
+function iceServers() {
+  const raw = process.env.ICE_SERVERS;
+  if (!raw) return [{ urls: "stun:stun.l.google.com:19302" }];
+  try {
+    return iceServerList.parse(JSON.parse(raw));
+  } catch {
+    console.error("ICE_SERVERS is not a valid JSON array of ICE servers.");
+    throw new HttpError(500, "The camera service is misconfigured.");
+  }
+}
+
+function failure(error: unknown) {
+  if (error instanceof HttpError) {
+    const response = json({ error: error.message }, error.status);
+    if (error.status === 429) response.headers.set("Retry-After", "60");
+    return response;
+  }
+  if (error instanceof z.ZodError)
+    return json({ error: "Please check the information and try again." }, 400);
+  console.error("API request failed:", (error as Error)?.message);
+  return json({ error: "Something went wrong. Please try again." }, 500);
+}
+
+export function createApi(store: Store, pairings = new Pairings(store)) {
+  const routes: Route[] = [];
   const limits = new Map<string, { start: number; count: number }>();
-  const limiter: RequestHandler = (req, res, next) => {
-    if (req.method === "GET") return next();
-    if (!originAllowed(req.headers.origin))
-      return next(new HttpError(403, "This request is not allowed."));
-    const key = `${req.ip}:${req.path === "/admin/login" ? "login" : "write"}`;
+  const refreshing = new Map<string, Promise<SessionTokens>>();
+
+  const add =
+    (admin: boolean) => (method: string, path: string, handler: Handler) =>
+      routes.push({
+        method,
+        segments: path.split("/").filter(Boolean),
+        admin,
+        handler,
+      });
+  const on = add(false);
+  const admin = add(true);
+
+  function find(method: string, path: string) {
+    const segments = path.split("/").filter(Boolean);
+    for (const route of routes) {
+      if (route.method !== method || route.segments.length !== segments.length)
+        continue;
+      const params: Record<string, string> = {};
+      const matched = route.segments.every((segment, index) => {
+        if (segment.startsWith(":")) {
+          try {
+            params[segment.slice(1)] = decodeURIComponent(segments[index]);
+          } catch {
+            return false;
+          }
+          return true;
+        }
+        return segment === segments[index];
+      });
+      if (matched) return { route, params };
+    }
+  }
+
+  function limit(request: Request, path: string) {
+    if (!sameOrigin(request))
+      throw new HttpError(403, "This request is not allowed.");
+    const login = path === "/admin/login";
+    const ip =
+      firstHeader(request, "x-forwarded-for") ??
+      request.headers.get("x-real-ip") ??
+      "local";
+    const key = `${ip}:${login ? "login" : "write"}`;
     const now = Date.now();
-    for (const [key, value] of limits)
-      if (value.start + 60000 < now) limits.delete(key);
-    const item = limits.get(key) || { start: now, count: 0 };
+    for (const [name, value] of limits)
+      if (value.start + 60000 < now) limits.delete(name);
+    const item = limits.get(key) ?? { start: now, count: 0 };
     item.count++;
     limits.set(key, item);
-    if (
-      item.count > (req.path === "/admin/login" ? 6 : 60) ||
-      limits.size > 10000
-    ) {
-      res.setHeader("Retry-After", "60");
-      return next(
-        new HttpError(
-          429,
-          "Too many requests. Please wait a minute and try again.",
-        ),
+    if (item.count > (login ? 6 : 60) || limits.size > 10000)
+      throw new HttpError(
+        429,
+        "Too many requests. Please wait a minute and try again.",
       );
-    }
-    next();
-  };
-  app.use((req, res, next) => {
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    next();
-  });
-  app.use(limiter);
-  app.use(express.json({ limit: "16kb" }));
-  const imageBody = express.raw({
-    type: ["image/jpeg", "image/png", "image/webp"],
-    limit: "8mb",
-  });
-  const uuid = z.uuid();
-  const id = z
-    .string()
-    .min(1)
-    .max(160)
-    .regex(/^[a-zA-Z0-9_-]+$/);
-  const page = z.coerce.number().int().min(0).max(10000).default(0);
-  const refreshing = new Map<string, Promise<SessionTokens>>();
+  }
+
   function refreshSession(refreshToken: string) {
     let pending = refreshing.get(refreshToken);
     if (!pending) {
@@ -110,159 +238,173 @@ export function createApi(
     }
     return pending;
   }
-  const admin: RequestHandler = async (req, res, next) => {
+
+  async function authorize(context: Context) {
     try {
-      const accessToken = readCookie(req, ACCESS_COOKIE);
+      const accessToken = readCookie(context.request, ACCESS_COOKIE);
       try {
         if (!accessToken) throw new HttpError(401, "Please sign in.");
         await store.verifyAdmin(accessToken);
       } catch (error) {
-        const refreshToken = readCookie(req, REFRESH_COOKIE);
+        const refreshToken = readCookie(context.request, REFRESH_COOKIE);
         if (!isUnauthorized(error) || !refreshToken) throw error;
         const tokens = await refreshSession(refreshToken);
         await store.verifyAdmin(tokens.accessToken);
-        setSession(res, tokens);
+        setSession(context, tokens);
       }
-      next();
     } catch (error) {
-      if (isUnauthorized(error)) clearSession(res);
-      next(error);
+      if (isUnauthorized(error)) clearSession(context);
+      throw error;
     }
-  };
-  function bytes(body: unknown) {
-    if (!Buffer.isBuffer(body))
-      throw new HttpError(415, "Choose a JPEG, PNG, or WebP image.");
-    return body;
   }
-  app.get("/health", (req, res) =>
-    res.json({ ok: true, persistence: Boolean(store.db) }),
+
+  async function recreationImage(id: string, size: string | undefined) {
+    const row = await store.recreation(id, true);
+    return store.image(
+      "recreations",
+      size === "thumb" ? row.thumbnail_path : row.image_path,
+    );
+  }
+
+  on("GET", "/health", () => ({ ok: true, persistence: Boolean(store.db) }));
+  on("GET", "/config", () => ({
+    publishingEnabled: Boolean(store.db),
+    iceServers: iceServers(),
+  }));
+  on("GET", "/memes", async () =>
+    (await store.memes()).map((meme) => store.toMeme(meme)),
   );
-  app.get("/config", (req, res) => {
-    const iceServers = process.env.ICE_SERVERS
-      ? JSON.parse(process.env.ICE_SERVERS)
-      : [{ urls: "stun:stun.l.google.com:19302" }];
-    res.json({ publishingEnabled: Boolean(store.db), iceServers });
-  });
-  app.get("/memes", async (req, res) =>
-    res.json((await store.memes()).map((meme) => store.toMeme(meme))),
-  );
-  app.get("/memes/random", async (req, res) => {
+  on("GET", "/memes/random", async () => {
     const memes = await store.memes();
     if (!memes.length) throw new HttpError(404, "There are no active memes.");
-    const { randomInt } = await import("node:crypto");
-    res.json(store.toMeme(memes[randomInt(memes.length)]));
+    return store.toMeme(memes[randomInt(memes.length)]);
   });
-  app.get("/memes/:id/image", async (req, res) => {
-    const meme = (await store.memes()).find(
-      (meme) => meme.id === id.parse(req.params.id),
-    );
+  on("GET", "/memes/:id/image", async ({ params, url }) => {
+    const id = memeId.parse(params.id);
+    const meme = (await store.memes()).find((item) => item.id === id);
     if (!meme) throw new HttpError(404, "Meme not found.");
     let image = await store.image("meme-templates", meme.image_path);
-    if (req.query.size === "thumb") {
-      const { default: sharp } = await import("sharp");
+    if (query(url, "size") === "thumb")
       image = await sharp(image)
         .resize({ width: 160, height: 160, fit: "inside" })
         .jpeg({ quality: 70 })
         .toBuffer();
-    }
-    res.type("jpeg").send(image);
+    return jpeg(image, { "Cache-Control": TEMPLATE_CACHE });
   });
-  app.post("/sessions", async (req, res) => {
-    const body = z.object({ memeId: id.optional() }).parse(req.body);
-    res.status(201).json(await store.createSession(body.memeId));
+  on("POST", "/sessions", async ({ request }) => {
+    const body = z
+      .object({ memeId: memeId.optional() })
+      .parse(await readJson(request));
+    return json(await store.createSession(body.memeId), 201);
   });
-  app.get("/sessions/:id", async (req, res) => {
+  on("GET", "/sessions/:id", async ({ request, params }) => {
     const session = await store.session(
-      uuid.parse(req.params.id),
-      z.string().length(64).parse(req.headers["x-session-token"]),
+      uuid.parse(params.id),
+      secret.parse(request.headers.get("x-session-token")),
     );
-    res.json({
+    return {
       id: session.id,
       status: session.status,
       expiresAt: session.expires_at,
-    });
+    };
   });
-  app.post("/camera/pairing", (req, res) =>
-    res.status(201).json(createPairing()),
-  );
-  app.post("/recreations", imageBody, async (req, res) => {
-    const session = await store.session(
-      uuid.parse(req.headers["x-session-id"]),
-      z.string().length(64).parse(req.headers["x-session-token"]),
-    );
-    const consent =
-      z.enum(["true", "false"]).parse(req.headers["x-publish-consent"]) ===
-      "true";
-    res.status(201).json(await store.submit(session, bytes(req.body), consent));
-  });
-  app.get("/gallery", async (req, res) =>
-    res.json(await store.gallery(page.parse(req.query.page))),
-  );
-  app.get("/gallery/:id", async (req, res) =>
-    res.json(
-      store.recreationView(await store.recreation(uuid.parse(req.params.id))),
+  on("POST", "/camera/pairing", async () => json(await pairings.create(), 201));
+  on("GET", "/camera/pairing/:id", ({ request, params }) =>
+    pairings.remote(
+      uuid.parse(params.id),
+      secret.parse(request.headers.get("x-pairing-token")),
     ),
   );
-  app.get("/gallery/:id/image", async (req, res) => {
-    const row = await store.recreation(uuid.parse(req.params.id));
-    if (req.query.download === "1")
-      res.attachment(`spin-the-meme-${row.id}.jpg`);
-    res
-      .type("jpeg")
-      .send(
-        await store.image(
-          "recreations",
-          req.query.size === "thumb" ? row.thumbnail_path : row.image_path,
-        ),
-      );
+  on("PUT", "/camera/pairing/:id", async ({ request, params }) => {
+    const body = z
+      .object({ sdp: z.string().min(1).max(SDP_LIMIT) })
+      .parse(await readJson(request, SDP_LIMIT + 1024));
+    await pairings.signal(
+      uuid.parse(params.id),
+      secret.parse(request.headers.get("x-pairing-token")),
+      body.sdp,
+    );
+    return { ok: true };
   });
-  app.post("/admin/login", async (req, res) => {
+  on("POST", "/recreations", async ({ request }) => {
+    const session = await store.session(
+      uuid.parse(request.headers.get("x-session-id")),
+      secret.parse(request.headers.get("x-session-token")),
+    );
+    const consent =
+      z
+        .enum(["true", "false"])
+        .parse(request.headers.get("x-publish-consent")) === "true";
+    return json(
+      await store.submit(session, await readImage(request), consent),
+      201,
+    );
+  });
+  on("GET", "/gallery", ({ url }) =>
+    store.gallery(page.parse(query(url, "page"))),
+  );
+  on("GET", "/gallery/:id", async ({ params }) =>
+    store.recreationView(await store.recreation(uuid.parse(params.id))),
+  );
+  on("GET", "/gallery/:id/image", async ({ params, url }) => {
+    const row = await store.recreation(uuid.parse(params.id));
+    const image = await store.image(
+      "recreations",
+      query(url, "size") === "thumb" ? row.thumbnail_path : row.image_path,
+    );
+    return jpeg(
+      image,
+      query(url, "download") === "1"
+        ? {
+            "Content-Disposition": `attachment; filename="spin-the-meme-${row.id}.jpg"`,
+          }
+        : {},
+    );
+  });
+  on("POST", "/admin/login", async (context) => {
     const body = z
       .object({
         email: z.email().max(254),
         password: z.string().min(1).max(256),
       })
-      .parse(req.body);
-    setSession(res, await store.login(body.email, body.password));
-    res.json({ ok: true });
+      .parse(await readJson(context.request));
+    setSession(context, await store.login(body.email, body.password));
+    return { ok: true };
   });
-  app.post("/admin/logout", async (req, res) => {
-    const accessToken = readCookie(req, ACCESS_COOKIE);
+  on("POST", "/admin/logout", async (context) => {
+    const accessToken = readCookie(context.request, ACCESS_COOKIE);
     if (accessToken && store.db) await store.logout(accessToken);
-    clearSession(res);
-    res.json({ ok: true });
+    clearSession(context);
+    return { ok: true };
   });
-  app.use("/admin", admin);
-  app.get("/admin/session", (req, res) => res.json({ ok: true }));
-  app.get("/admin/memes", async (req, res) =>
-    res.json(
-      (await store.memes(true)).map((row) => ({
-        ...store.toMeme(row),
-        is_active: row.is_active,
-        description: row.description,
-      })),
-    ),
+  admin("GET", "/admin/session", () => ({ ok: true }));
+  admin("GET", "/admin/memes", async () =>
+    (await store.memes(true)).map((row) => ({
+      ...store.toMeme(row),
+      is_active: row.is_active,
+      description: row.description,
+    })),
   );
-  app.get("/admin/memes/:id/image", async (req, res) => {
-    const row = (await store.memes(true)).find(
-      (row) => row.id === id.parse(req.params.id),
-    );
+  admin("GET", "/admin/memes/:id/image", async ({ params }) => {
+    const id = memeId.parse(params.id);
+    const row = (await store.memes(true)).find((item) => item.id === id);
     if (!row) throw new HttpError(404, "Meme not found.");
-    res.type("jpeg").send(await store.image("meme-templates", row.image_path));
+    return jpeg(await store.image("meme-templates", row.image_path));
   });
-  app.post("/admin/memes", imageBody, async (req, res) => {
-    const title = z.string().trim().min(1).max(160).parse(req.query.title);
+  admin("POST", "/admin/memes", async ({ request, url }) => {
+    const title = z.string().trim().min(1).max(160).parse(query(url, "title"));
     const description = z
       .string()
       .trim()
       .max(DESCRIPTION_LIMIT)
       .default("")
-      .parse(req.query.description);
-    res
-      .status(201)
-      .json(await store.createMeme(bytes(req.body), title, description));
+      .parse(query(url, "description"));
+    return json(
+      await store.createMeme(await readImage(request), title, description),
+      201,
+    );
   });
-  app.patch("/admin/memes/:id", async (req, res) => {
+  admin("PATCH", "/admin/memes/:id", async ({ request, params }) => {
     const patch = z
       .object({
         title: z.string().trim().min(1).max(160).optional(),
@@ -270,59 +412,58 @@ export function createApi(
         is_active: z.boolean().optional(),
       })
       .strict()
-      .parse(req.body);
-    await store.updateMeme(id.parse(req.params.id), patch);
-    res.json({ ok: true });
+      .parse(await readJson(request));
+    await store.updateMeme(memeId.parse(params.id), patch);
+    return { ok: true };
   });
-  app.delete("/admin/memes/:id", async (req, res) => {
-    await store.deleteMeme(id.parse(req.params.id));
-    res.json({ ok: true });
+  admin("DELETE", "/admin/memes/:id", async ({ params }) => {
+    await store.deleteMeme(memeId.parse(params.id));
+    return { ok: true };
   });
-  app.get("/admin/recreations", async (req, res) =>
-    res.json(await store.gallery(page.parse(req.query.page), true)),
+  admin("GET", "/admin/recreations", ({ url }) =>
+    store.gallery(page.parse(query(url, "page")), true),
   );
-  app.get("/admin/recreations/:id/image", async (req, res) => {
-    const row = await store.recreation(uuid.parse(req.params.id), true);
-    res
-      .type("jpeg")
-      .send(
-        await store.image(
-          "recreations",
-          req.query.size === "thumb" ? row.thumbnail_path : row.image_path,
-        ),
-      );
+  admin("GET", "/admin/recreations/:id/image", async ({ params, url }) =>
+    jpeg(await recreationImage(uuid.parse(params.id), query(url, "size"))),
+  );
+  admin(
+    "PATCH",
+    "/admin/recreations/:id/moderation",
+    async ({ request, params }) => {
+      const body = z
+        .object({ status: z.enum(["pending", "approved", "hidden"]) })
+        .parse(await readJson(request));
+      await store.moderate(uuid.parse(params.id), body.status);
+      return { ok: true };
+    },
+  );
+  admin("DELETE", "/admin/recreations/:id", async ({ params }) => {
+    await store.deleteRecreation(uuid.parse(params.id));
+    return { ok: true };
   });
-  app.patch("/admin/recreations/:id/moderation", async (req, res) => {
-    const body = z
-      .object({ status: z.enum(["pending", "approved", "hidden"]) })
-      .parse(req.body);
-    await store.moderate(uuid.parse(req.params.id), body.status);
-    res.json({ ok: true });
-  });
-  app.delete("/admin/recreations/:id", async (req, res) => {
-    await store.deleteRecreation(uuid.parse(req.params.id));
-    res.json({ ok: true });
-  });
-  app.use((req, res) => res.status(404).json({ error: "Not found." }));
-  const errors: ErrorRequestHandler = (error, req, res, next) => {
-    if (res.headersSent) return next(error);
-    if (error instanceof HttpError) {
-      res.status(error.status).json({ error: error.message });
-      return;
+
+  return async function handle(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const context: Context = { request, url, params: {}, cookies: [] };
+    let response: Response;
+    try {
+      const path = url.pathname.replace(/^\/api(?=\/|$)/, "") || "/";
+      if (request.method !== "GET" && request.method !== "HEAD")
+        limit(request, path);
+      const found = find(request.method, path);
+      if (!found) throw new HttpError(404, "Not found.");
+      context.params = found.params;
+      if (found.route.admin) await authorize(context);
+      const result = await found.route.handler(context);
+      response = result instanceof Response ? result : json(result);
+    } catch (error) {
+      response = failure(error);
     }
-    if (error instanceof z.ZodError || error.type === "entity.parse.failed") {
-      res
-        .status(400)
-        .json({ error: "Please check the information and try again." });
-      return;
-    }
-    if (error.type === "entity.too.large") {
-      res.status(413).json({ error: "Choose an image smaller than 8 MB." });
-      return;
-    }
-    console.error("API request failed:", error.message);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    if (!response.headers.has("Cache-Control"))
+      response.headers.set("Cache-Control", "no-store");
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    for (const cookie of context.cookies)
+      response.headers.append("Set-Cookie", cookie);
+    return response;
   };
-  app.use(errors);
-  return app;
 }

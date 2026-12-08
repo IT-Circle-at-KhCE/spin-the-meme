@@ -45,17 +45,29 @@ create table if not exists public.recreations (
   constraint publication_requires_consent_and_approval check (not is_published or (consent and moderation_status = 'approved'))
 );
 
+create table if not exists public.camera_pairings (
+  id uuid primary key,
+  host_token_hash text not null,
+  phone_token_hash text not null,
+  offer text check (char_length(offer) <= 65536),
+  answer text check (char_length(answer) <= 65536),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
 create index if not exists recreations_gallery on public.recreations (created_at desc, id desc) where consent and is_published and moderation_status = 'approved';
 create index if not exists sessions_expiry on public.booth_sessions (expires_at);
 create index if not exists sessions_meme on public.booth_sessions (meme_id);
 create index if not exists recreations_meme on public.recreations (meme_id);
+create index if not exists camera_pairings_expiry on public.camera_pairings (expires_at);
 
 alter table public.admin_users enable row level security;
 alter table public.memes enable row level security;
 alter table public.booth_sessions enable row level security;
 alter table public.recreations enable row level security;
-revoke all on public.admin_users, public.memes, public.booth_sessions, public.recreations from anon, authenticated;
-grant all on public.admin_users, public.memes, public.booth_sessions, public.recreations to service_role;
+alter table public.camera_pairings enable row level security;
+revoke all on public.admin_users, public.memes, public.booth_sessions, public.recreations, public.camera_pairings from anon, authenticated;
+grant all on public.admin_users, public.memes, public.booth_sessions, public.recreations, public.camera_pairings to service_role;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('meme-templates', 'meme-templates', false, 8388608, array['image/jpeg']),

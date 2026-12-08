@@ -1,21 +1,17 @@
 import { z } from "zod";
 
-export const cameraMessage = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("offer"), sdp: z.string().max(32000) }),
-  z.object({ type: z.literal("answer"), sdp: z.string().max(32000) }),
-  z.object({
-    type: z.literal("ice"),
-    candidate: z.object({
-      candidate: z.string().max(4000),
-      sdpMid: z.string().nullable().optional(),
-      sdpMLineIndex: z.number().nullable().optional(),
-      usernameFragment: z.string().nullable().optional(),
-    }),
-  }),
+export const PHOTO_LIMIT = 4 * 1024 * 1024;
+
+export const channelMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("capture"), id: z.uuid() }),
   z.object({ type: z.literal("capture-error"), id: z.uuid() }),
+  z.object({
+    type: z.literal("photo"),
+    id: z.uuid(),
+    size: z.number().int().positive().max(PHOTO_LIMIT),
+  }),
 ]);
-export type CameraMessage = z.infer<typeof cameraMessage>;
+export type ChannelMessage = z.infer<typeof channelMessage>;
 export type CameraStatus = "disconnected" | "waiting" | "connecting" | "ready";
 export type Pairing = {
   id: string;

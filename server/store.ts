@@ -1,11 +1,16 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { randomBytes, randomInt, randomUUID, createHash } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
 import type { Meme } from "../src/lib/meme.ts";
-import { sameSecret } from "./pairing.ts";
 
 export class HttpError extends Error {
   status: number;
@@ -28,6 +33,30 @@ export type SessionTokens = {
   refreshToken: string;
 };
 export const DESCRIPTION_LIMIT = 140;
+export const UPLOAD_LIMIT = 4 * 1024 * 1024;
+export type PairingRow = {
+  id: string;
+  host_token_hash: string;
+  phone_token_hash: string;
+  offer: string | null;
+  answer: string | null;
+  expires_at: string;
+};
+type LocalMemory = {
+  sessions: Map<string, SessionRow>;
+  pairings: Map<string, PairingRow>;
+};
+const memoryKey = Symbol.for("spin-the-meme.local-memory");
+export function localMemory(): LocalMemory {
+  const scope = globalThis as { [memoryKey]?: LocalMemory };
+  scope[memoryKey] ??= { sessions: new Map(), pairings: new Map() };
+  return scope[memoryKey];
+}
+export function sameSecret(a: string, b: string) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 export type SessionRow = {
   id: string;
   meme_id: string;
@@ -68,8 +97,8 @@ function check(error: { message: string } | null) {
 }
 
 export async function normalizeImage(bytes: Buffer) {
-  if (!bytes.length || bytes.length > 8 * 1024 * 1024)
-    throw new HttpError(413, "Choose an image smaller than 8 MB.");
+  if (!bytes.length || bytes.length > UPLOAD_LIMIT)
+    throw new HttpError(413, "Choose an image smaller than 4 MB.");
   try {
     const source = sharp(bytes, {
       limitInputPixels: 25000000,
@@ -113,13 +142,17 @@ export async function normalizeImage(bytes: Buffer) {
 
 export class Store {
   db: SupabaseClient | null;
-  private localSessions = new Map<string, SessionRow>();
+  private localSessions = localMemory().sessions;
   private localMemes: MemeRow[] | null = null;
   constructor() {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (Boolean(url) !== Boolean(key))
       throw new Error("Set both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
+    if (!url && process.env.VERCEL)
+      throw new Error(
+        "Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the Vercel project settings.",
+      );
     this.db =
       url && key
         ? createClient(url, key, {

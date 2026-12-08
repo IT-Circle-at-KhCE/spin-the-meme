@@ -7,10 +7,38 @@ import {
   ApiError,
   DESCRIPTION_LIMIT,
   jsonBody,
+  UPLOAD_LIMIT,
   type AdminMeme,
   type GalleryItem,
 } from "@/lib/api";
 import styles from "./Booth.module.css";
+
+const SOURCE_LIMIT = 25 * 1024 * 1024;
+const MAX_EDGE = 2400;
+
+async function fitForUpload(file: File): Promise<Blob> {
+  if (!file?.size || file.size > SOURCE_LIMIT)
+    throw new Error("Choose a photo smaller than 25 MB.");
+  if (file.size <= UPLOAD_LIMIT) return file;
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("Choose a valid JPEG, PNG, or WebP image.");
+  });
+  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/jpeg", 0.9),
+  );
+  if (!blob || blob.size > UPLOAD_LIMIT)
+    throw new Error("This photo is too large to upload. Try a smaller one.");
+  return blob;
+}
 
 function PrivateImage({
   src,
@@ -132,16 +160,15 @@ export function Admin() {
     const fields = new FormData(event.currentTarget);
     const file = fields.get("image") as File;
     await action(async () => {
-      if (!file?.size || file.size > 8 * 1024 * 1024)
-        throw new Error("Choose a photo smaller than 8 MB.");
+      const image = await fitForUpload(file);
       const query = new URLSearchParams({
         title: String(fields.get("title")),
         description: String(fields.get("description") || ""),
       });
       await api(`/api/admin/memes?${query}`, {
         method: "POST",
-        headers: { "Content-Type": file.type },
-        body: file,
+        headers: { "Content-Type": image.type },
+        body: image,
       });
       form.current?.reset();
     }, "Meme uploaded and activated.");
@@ -260,7 +287,7 @@ export function Admin() {
                         />
                       </label>
                       <label className={styles.label}>
-                        Image · JPEG, PNG, WebP · up to 8 MB
+                        Image · JPEG, PNG, or WebP
                         <input
                           className={styles.input}
                           name="image"
