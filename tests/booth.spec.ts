@@ -94,6 +94,46 @@ test("capture, retake, private download and reset do not upload a photo", async 
   expect(uploads).toEqual([]);
 });
 
+test("a participant saves their photo from the booth QR and the link ends with their turn", async ({
+  page,
+  browser,
+}) => {
+  await openBooth(page);
+  await page.getByRole("button", { name: "Use laptop / USB camera" }).click();
+  await page.getByRole("button", { name: "Capture · 3 second timer" }).click();
+  await page.getByRole("button", { name: "Send to my phone" }).click();
+  const handoff = page.getByRole("region", {
+    name: "Send the photo to your phone",
+  });
+  await expect(
+    handoff.getByRole("img", { name: "Scan to open your photo on your phone" }),
+  ).toBeVisible();
+  const link = (await handoff.locator("span").textContent())!;
+  expect(link).toMatch(/\/photo#[0-9a-f]{64}$/);
+
+  const participant = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+  });
+  const phone = await participant.newPage();
+  await phone.goto(link);
+  const photo = phone.getByRole("img", { name: "Your Spin the Meme photo" });
+  await expect(photo).toBeVisible();
+  await expect
+    .poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  const download = phone.waitForEvent("download");
+  await phone.getByRole("link", { name: "Save photo" }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.jpg$/);
+
+  await page.getByRole("button", { name: "Retake", exact: true }).click();
+  await expect(handoff).toHaveCount(0);
+  await phone.reload();
+  await expect(
+    phone.getByText("This photo link has expired", { exact: false }),
+  ).toBeVisible();
+  await participant.close();
+});
+
 test("phone WebRTC stream and binary photo reach the laptop", async ({
   page,
   context,

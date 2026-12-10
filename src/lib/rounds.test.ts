@@ -20,7 +20,10 @@ describe("drawWheel", () => {
   });
 
   it("never deals more memes than the pool holds", () => {
-    assert.equal(drawWheel(pool.slice(0, 5), new Set(), 16, seeded(2)).length, 5);
+    assert.equal(
+      drawWheel(pool.slice(0, 5), new Set(), 16, seeded(2)).length,
+      5,
+    );
   });
 
   it("fills the wheel with unplayed memes first", () => {

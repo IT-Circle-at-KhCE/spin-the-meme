@@ -10,7 +10,11 @@ export class SoundEngine {
   setMuted(muted: boolean) {
     this.muted = muted;
     if (this.output && this.context) {
-      this.output.gain.setTargetAtTime(muted ? 0 : 1, this.context.currentTime, 0.02);
+      this.output.gain.setTargetAtTime(
+        muted ? 0 : 1,
+        this.context.currentTime,
+        0.02,
+      );
     }
   }
 
@@ -107,7 +111,13 @@ export class SoundEngine {
     });
   }
 
-  private bell(context: AudioContext, frequency: number, start: number, level: number, decay: number) {
+  private bell(
+    context: AudioContext,
+    frequency: number,
+    start: number,
+    level: number,
+    decay: number,
+  ) {
     if (!this.output) return;
     const gain = context.createGain();
     gain.gain.setValueAtTime(0.0001, start);
@@ -156,7 +166,11 @@ export class SoundEngine {
 }
 
 function createNoiseBuffer(context: AudioContext): AudioBuffer {
-  const buffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
+  const buffer = context.createBuffer(
+    1,
+    context.sampleRate,
+    context.sampleRate,
+  );
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   return buffer;

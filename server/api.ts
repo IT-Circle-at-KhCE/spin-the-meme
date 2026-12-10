@@ -1,6 +1,12 @@
 import { randomInt } from "node:crypto";
 import sharp from "sharp";
 import { z } from "zod";
+import {
+  createHandoff,
+  deleteHandoff,
+  isJpeg,
+  readHandoff,
+} from "./handoffs.ts";
 import { Pairings, SDP_LIMIT } from "./pairing.ts";
 import {
   DESCRIPTION_LIMIT,
@@ -156,6 +162,26 @@ function iceServers() {
   }
 }
 
+function siteOrigin(value: string | undefined) {
+  if (!value) return undefined;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function eventSettings() {
+  const ssid = process.env.EVENT_WIFI_SSID;
+  return {
+    origin: siteOrigin(process.env.EVENT_SHARE_ORIGIN),
+    wifi: ssid
+      ? { ssid, password: process.env.EVENT_WIFI_PASSWORD || "" }
+      : undefined,
+    message: process.env.EVENT_SHARE_MESSAGE || undefined,
+  };
+}
+
 function failure(error: unknown) {
   if (error instanceof HttpError) {
     const response = json({ error: error.message }, error.status);
@@ -268,8 +294,11 @@ export function createApi(store: Store, pairings = new Pairings(store)) {
 
   on("GET", "/health", () => ({ ok: true, persistence: Boolean(store.db) }));
   on("GET", "/config", () => ({
-    publishingEnabled: Boolean(store.db),
+    publishingEnabled: store.publishingEnabled,
     iceServers: iceServers(),
+    cameraOrigin: siteOrigin(process.env.EVENT_CAMERA_ORIGIN),
+    wallOrigin: siteOrigin(process.env.PUBLIC_SITE_URL),
+    handoff: store.db ? undefined : eventSettings(),
   }));
   on("GET", "/memes", async () =>
     (await store.memes()).map((meme) => store.toMeme(meme)),
@@ -283,7 +312,7 @@ export function createApi(store: Store, pairings = new Pairings(store)) {
     const id = memeId.parse(params.id);
     const meme = (await store.memes()).find((item) => item.id === id);
     if (!meme) throw new HttpError(404, "Meme not found.");
-    let image = await store.image("meme-templates", meme.image_path);
+    let image = await store.templateImage(meme);
     if (query(url, "size") === "thumb")
       image = await sharp(image)
         .resize({ width: 160, height: 160, fit: "inside" })
@@ -339,6 +368,28 @@ export function createApi(store: Store, pairings = new Pairings(store)) {
       await store.submit(session, await readImage(request), consent),
       201,
     );
+  });
+  on("POST", "/handoffs", async ({ request }) => {
+    if (store.db) throw new HttpError(404, "Not found.");
+    const bytes = await readImage(request);
+    if (!isJpeg(bytes))
+      throw new HttpError(415, "Send the finished JPEG photo.");
+    return json(createHandoff(bytes), 201);
+  });
+  on("GET", "/handoffs/:token/image", ({ params, url }) =>
+    jpeg(
+      readHandoff(secret.parse(params.token)),
+      query(url, "download") === "1"
+        ? {
+            "Content-Disposition":
+              'attachment; filename="spin-the-meme-photo.jpg"',
+          }
+        : {},
+    ),
+  );
+  on("DELETE", "/handoffs/:token", ({ params }) => {
+    deleteHandoff(secret.parse(params.token));
+    return { ok: true };
   });
   on("GET", "/gallery", ({ url }) =>
     store.gallery(page.parse(query(url, "page"))),

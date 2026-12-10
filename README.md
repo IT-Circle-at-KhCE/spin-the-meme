@@ -36,7 +36,7 @@ A raw camera image is held only during composition, never uploaded. The output i
 3. Keep the camera page visible and the phone unlocked. A screen wake lock is requested when the browser supports it.
 4. Confirm that the laptop displays the live stream before capturing.
 
-A phone cannot use the laptop's `localhost` address. Plain HTTP on a LAN IP is not a secure camera context. A tunnel secures the page and signaling, but does not by itself guarantee WebRTC connectivity.
+A phone cannot use the laptop's `localhost` address. Plain HTTP on a LAN IP is not a secure camera context. A tunnel secures the page and signaling, but does not by itself guarantee WebRTC connectivity. Without internet, use [offline event mode](#offline-event-mode), which serves the camera page over local HTTPS.
 
 The QR contains a 256-bit phone credential in the URL fragment, which is not sent in the HTTP page request or referrer. The laptop uses a separate credential; only SHA-256 hashes are stored. Signaling is plain HTTPS: the phone posts one WebRTC offer, the laptop polls for it and posts one answer, and each description can be written only once. Unused pairing codes expire after five minutes. Refreshing either page requires a fresh code.
 
@@ -82,6 +82,59 @@ Admin login validates the password through Supabase Auth. The server keeps the S
 A template referenced by sessions cannot be deleted; deactivate it instead. Moderation never overrides missing consent. Images are served through authorization-checked backend endpoints, not public bucket links. Hiding an image blocks subsequent gallery/image requests; it cannot recall a copy someone already downloaded.
 
 Submission retries are idempotent per booth session. PostgreSQL locks the session row and allows only one recreation, with atomic session completion. Session secrets are stored only as SHA-256 hashes and expire after 30 minutes. Uploads are decoded with Sharp, limited to 4 MB/25 megapixels (to fit serverless request limits; the admin page downscales larger templates in the browser first), restricted to non-animated JPEG/PNG/WebP, and re-encoded without metadata.
+
+## Offline event mode
+
+For a venue without reliable internet, the laptop runs the booth itself and the phones talk to it over a local Wi-Fi network. Spinning, the phone camera, the USB webcam fallback, capture, and sending photos to participants all work with no internet at all.
+
+### Before the event (with internet)
+
+1. Run `npm install`, set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, and run `npm run build`.
+2. Run `npm run seed` so templates added to `public/memes` are in Supabase too.
+3. Run `npm run event` once while online. It caches every active Supabase template, including admin uploads, under `.event/catalog`. Bundled templates that are not in Supabase yet are still offered, from `public/memes`.
+4. Set up the network: either a router that the laptop and phones join, or the laptop's own hotspot. Avoid guest networks with client isolation, because they block phone-to-laptop traffic.
+5. Pair the booth phone once to install the local certificate (see below).
+
+### At the event
+
+```bash
+npm run event
+```
+
+The terminal prints the laptop's network address and the URLs. Open http://localhost:3000/booth on the laptop. The booth uses this address automatically for the phone pairing QR code (`https://<laptop-ip>:3443`) and for participant photo links (`http://<laptop-ip>:3000`). If the laptop has more than one network, set `EVENT_HOST` to the address phones can reach.
+
+Whenever the laptop gets internet, it refreshes the template cache and uploads opted-in Meme Wall photos every minute. Photos opted in while offline are kept in `.event/outbox` until then, and still need moderator approval. Admin tools and the Meme Wall stay on the online site; the offline booth's Meme Wall QR points to `PUBLIC_SITE_URL` when it is set.
+
+### Booth phone certificate
+
+Phone browsers only allow the camera on a secure (HTTPS) page. `npm run event` creates a private certificate authority for this laptop in `.event/certs` and serves the camera page over HTTPS with it. Install that certificate once on the booth phone:
+
+1. Connect the phone to the booth network and open `http://<laptop-ip>:3000/event/booth-ca.crt` (the terminal also shows it as a QR code).
+2. **iPhone:** Settings → General → VPN & Device Management → install the downloaded profile. Then Settings → General → About → Certificate Trust Settings → turn on full trust for “Spin the Meme booth”.
+   **Android:** Settings → Security → Encryption & credentials → Install a certificate → CA certificate, and choose the downloaded file.
+3. Scan the pairing QR code from the booth as usual.
+
+Keep `.event/certs` private and do not install the certificate on participants' phones. The certificate authority is reused on later runs, so the phone only needs it once per laptop. If the laptop's network address changes, the server certificate is reissued automatically. If you skip this step, use **Use laptop / USB camera**.
+
+### Sending photos to participants
+
+After a capture, **Send to my phone** shows a QR code. The participant joins the booth Wi-Fi, scans it, and saves the photo straight from the laptop, so no internet is needed. The participant then switches back to mobile data to post it. Set `EVENT_WIFI_SSID` and `EVENT_WIFI_PASSWORD` to show a second QR code that joins the Wi-Fi in one scan, and `EVENT_SHARE_MESSAGE` for the line shown with the photo, for example "Post it to your story and tag @yourclub to collect your chocolate!".
+
+Each link uses a 256-bit random token and lasts 30 minutes in the laptop's memory. It stops working as soon as the participant retakes or the next participant starts. These photos are never written to disk or uploaded unless the participant also opts in to the Meme Wall.
+
+Some Android phones keep using mobile data while joined to a Wi-Fi network without internet, so the link does not open. Choose **Stay connected** when Android asks, or turn mobile data off briefly.
+
+### Event settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EVENT_WIFI_SSID`, `EVENT_WIFI_PASSWORD` | none | Booth Wi-Fi join QR code. |
+| `EVENT_SHARE_MESSAGE` | none | Message shown with the participant's photo. |
+| `PUBLIC_SITE_URL` | none | Online site for the Meme Wall QR code and link, such as your Vercel URL. |
+| `EVENT_HOST` | first private network address | Address phones use to reach the laptop. |
+| `EVENT_HTTP_PORT`, `EVENT_HTTPS_PORT` | `3000`, `3443` | Booth and participant port; camera phone port. |
+
+Without internet, the public STUN server is unreachable, so pairing waits about four seconds before connecting over the local network.
 
 ## Deployment
 

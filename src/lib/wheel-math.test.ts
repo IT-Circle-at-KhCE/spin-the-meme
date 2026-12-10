@@ -41,7 +41,14 @@ describe("landingRotation", () => {
       const direction: Direction = random() < 0.5 ? 1 : -1;
       const from = (random() - 0.5) * 200;
 
-      const to = landingRotation({ from, index, count, offset, turns, direction });
+      const to = landingRotation({
+        from,
+        index,
+        count,
+        offset,
+        turns,
+        direction,
+      });
 
       assert.equal(sliceIndexAt(to, count), index);
       assert.ok(Math.sign(to - from) === direction || to === from);
@@ -62,14 +69,28 @@ describe("landingOffset", () => {
         const random = seeded(11);
         for (let run = 0; run < 500; run++) {
           const index = Math.floor(random() * count);
-          const offset = landingOffset(style, direction, random(), contact / sliceAngle(count));
+          const offset = landingOffset(
+            style,
+            direction,
+            random(),
+            contact / sliceAngle(count),
+          );
           assert.ok(offset > 0 && offset < 1);
 
-          const to = landingRotation({ from: random() * 50, index, count, offset, turns: 5, direction });
+          const to = landingRotation({
+            from: random() * 50,
+            index,
+            count,
+            offset,
+            turns: 5,
+            direction,
+          });
           assert.equal(sliceIndexAt(to, count), index);
 
-          if (style === "near-miss") assert.ok(distanceToNextPeg(to, count, direction) < contact);
-          if (style === "clean") assert.ok(distanceToNextPeg(to, count, direction) > contact);
+          if (style === "near-miss")
+            assert.ok(distanceToNextPeg(to, count, direction) < contact);
+          if (style === "clean")
+            assert.ok(distanceToNextPeg(to, count, direction) > contact);
         }
       });
     }
