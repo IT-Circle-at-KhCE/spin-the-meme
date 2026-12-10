@@ -14,7 +14,7 @@ npm run dev
 
 Open http://localhost:3000. This is a standard Next.js app: pages and the backend API (one route handler at `src/app/api/[...path]/route.ts`, backed by `server/`) run in the same Next server, locally or on Vercel. There is no custom server or WebSocket.
 
-Without Supabase, local development uses the 35 bundled templates with in-memory booth sessions and camera pairings. Phone pairing, capture, composition, retakes, and local downloads work. Publishing and admin tools remain unavailable; there is no pretend persistence. Restarting the dev server clears local sessions and pairings. Deployments require Supabase, because serverless instances do not share memory.
+Without Supabase, local development uses the 116 bundled templates with in-memory booth sessions and camera pairings. Phone pairing, capture, composition, retakes, and local downloads work. Publishing and admin tools remain unavailable; there is no pretend persistence. Restarting the dev server clears local sessions and pairings. Deployments require Supabase, because serverless instances do not share memory.
 
 ## Pages and participant flow
 
