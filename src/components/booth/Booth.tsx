@@ -4,7 +4,14 @@ import Image from "next/image";
 import { useEffect, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import QRCode from "qrcode";
-import { api, jsonBody, type AppConfig, type BoothSession } from "@/lib/api";
+import {
+  api,
+  jsonBody,
+  type AppConfig,
+  type BoothSession,
+  type Handoff,
+} from "@/lib/api";
+import { wifiQrPayload } from "@/lib/wifi";
 import { boothReducer, initialBoothState } from "@/lib/booth-state";
 import {
   PHOTO_HEIGHT,
@@ -37,6 +44,14 @@ export function Booth() {
   const [published, setPublished] = useState(false);
   const [submissionAttempted, setSubmissionAttempted] = useState(false);
   const [wallQr, setWallQr] = useState("");
+  const [handoff, setHandoff] = useState<{
+    link: string;
+    linkQr: string;
+    wifiQr: string;
+  } | null>(null);
+  const [handoffError, setHandoffError] = useState("");
+  const [sending, setSending] = useState(false);
+  const handoffToken = useRef("");
   const video = useRef<HTMLVideoElement>(null);
   const camera = useRef<CameraConnection | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -54,12 +69,6 @@ export function Booth() {
     };
     invalidatePending();
     const controller = new AbortController();
-    void QRCode.toDataURL(`${location.origin}/gallery`, {
-      width: 256,
-      margin: 1,
-    }).then((value) => {
-      if (!controller.signal.aborted) setWallQr(value);
-    });
     const selectedId = new URLSearchParams(location.search).get("meme");
     const generation = epoch.current;
     if (selectedId) dispatch({ type: "SELECT" });
@@ -75,6 +84,12 @@ export function Booth() {
       .then(([settings, created]) => {
         if (controller.signal.aborted || generation !== epoch.current) return;
         setConfig(settings);
+        void QRCode.toDataURL(
+          `${settings.wallOrigin ?? location.origin}/gallery`,
+          { width: 256, margin: 1 },
+        ).then((value) => {
+          if (!controller.signal.aborted) setWallQr(value);
+        });
         if (created) {
           setSession(created);
           dispatch({ type: "READY" });
@@ -90,6 +105,10 @@ export function Booth() {
       camera.current?.close();
       stream.current?.getTracks().forEach((track) => track.stop());
       if (url.current) URL.revokeObjectURL(url.current);
+      if (handoffToken.current)
+        void fetch(`/api/handoffs/${handoffToken.current}`, {
+          method: "DELETE",
+        }).catch(() => undefined);
       rawPhoto.current = null;
       result.current = null;
     };
@@ -170,6 +189,57 @@ export function Booth() {
     setConsent(false);
     setPublished(false);
     setSubmissionAttempted(false);
+    revokeHandoff();
+  }
+
+  function revokeHandoff() {
+    const token = handoffToken.current;
+    handoffToken.current = "";
+    setHandoff(null);
+    setHandoffError("");
+    if (token)
+      void api(`/api/handoffs/${token}`, { method: "DELETE" }).catch(
+        () => undefined,
+      );
+  }
+
+  async function sendToPhone() {
+    const photo = result.current;
+    const settings = config?.handoff;
+    if (!photo || !settings || sending) return;
+    const generation = epoch.current;
+    setSending(true);
+    setHandoffError("");
+    try {
+      const created = await api<Handoff>("/api/handoffs", {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg" },
+        body: photo,
+      });
+      if (generation !== epoch.current) {
+        void api(`/api/handoffs/${created.token}`, { method: "DELETE" }).catch(
+          () => undefined,
+        );
+        return;
+      }
+      handoffToken.current = created.token;
+      const link = `${settings.origin ?? location.origin}/photo#${created.token}`;
+      const [linkQr, wifiQr] = await Promise.all([
+        QRCode.toDataURL(link, { width: 256, margin: 1 }),
+        settings.wifi
+          ? QRCode.toDataURL(wifiQrPayload(settings.wifi), {
+              width: 256,
+              margin: 1,
+            })
+          : Promise.resolve(""),
+      ]);
+      if (generation === epoch.current) setHandoff({ link, linkQr, wifiQr });
+    } catch (error) {
+      if (generation === epoch.current)
+        setHandoffError((error as Error).message);
+    } finally {
+      setSending(false);
+    }
   }
 
   async function pair() {
@@ -181,7 +251,7 @@ export function Booth() {
     try {
       const pairing = await api<Pairing>("/api/camera/pairing", jsonBody({}));
       if (generation !== cameraEpoch.current) return;
-      const link = `${location.origin}/camera#room=${pairing.id}&token=${pairing.phoneToken}`;
+      const link = `${config.cameraOrigin ?? location.origin}/camera#room=${pairing.id}&token=${pairing.phoneToken}`;
       setPairUrl(link);
       setQr(await QRCode.toDataURL(link, { width: 256, margin: 1 }));
       if (generation !== cameraEpoch.current) return;
@@ -383,8 +453,8 @@ export function Booth() {
                 : "Your turn to be the meme."}
           </h1>
           <p className={styles.subtitle}>
-            Match the pose. Commit to the face. We’ll put the original and your
-            recreation side by side.
+            Match the pose. Commit to the face. We’ll stack the original and
+            your recreation into one photo for your story.
           </p>
           {state.message && (
             <p className={styles.error} role="alert">
@@ -471,9 +541,72 @@ export function Booth() {
                     </p>
                   </div>
                 )}
+                {handoff && (
+                  <div
+                    className={styles.handoff}
+                    role="region"
+                    aria-label="Send the photo to your phone"
+                  >
+                    {handoff.wifiQr && (
+                      <figure>
+                        <Image
+                          unoptimized
+                          width={196}
+                          height={196}
+                          className={styles.qr}
+                          src={handoff.wifiQr}
+                          alt={`Scan to join the ${config?.handoff?.wifi?.ssid} Wi-Fi`}
+                        />
+                        <figcaption>
+                          1. Join “{config?.handoff?.wifi?.ssid}”
+                        </figcaption>
+                      </figure>
+                    )}
+                    <figure>
+                      <Image
+                        unoptimized
+                        width={196}
+                        height={196}
+                        className={styles.qr}
+                        src={handoff.linkQr}
+                        alt="Scan to open your photo on your phone"
+                      />
+                      <figcaption>
+                        {handoff.wifiQr ? "2. " : ""}Scan to save your photo
+                      </figcaption>
+                    </figure>
+                    <p className={styles.note}>
+                      {handoff.wifiQr
+                        ? "Join the booth Wi-Fi first, then scan the photo code."
+                        : "Connect to the booth Wi-Fi, then scan the photo code."}{" "}
+                      The link works for 30 minutes and stops when the next
+                      participant starts.
+                      <span className={styles.handoffLink}>{handoff.link}</span>
+                    </p>
+                    {config?.handoff?.message && (
+                      <p className={styles.success}>{config.handoff.message}</p>
+                    )}
+                  </div>
+                )}
+                {handoffError && (
+                  <p className={styles.error} role="alert">
+                    {handoffError}
+                  </p>
+                )}
                 <div className={styles.actions}>
+                  {config?.handoff && !handoff && (
+                    <button
+                      className={styles.primary}
+                      disabled={sending || state.phase === "submitting"}
+                      onClick={sendToPhone}
+                    >
+                      {sending ? "Preparing…" : "Send to my phone"}
+                    </button>
+                  )}
                   <a
-                    className={styles.primary}
+                    className={
+                      config?.handoff ? styles.secondary : styles.primary
+                    }
                     href={resultUrl}
                     download={`spin-the-meme-${session?.id}.jpg`}
                   >
@@ -510,9 +643,18 @@ export function Booth() {
                       <button className={styles.secondary} onClick={reset}>
                         Next participant
                       </button>
-                      <Link className={styles.secondary} href="/gallery">
-                        Open Meme Wall
-                      </Link>
+                      {config?.wallOrigin ? (
+                        <a
+                          className={styles.secondary}
+                          href={`${config.wallOrigin}/gallery`}
+                        >
+                          Open Meme Wall
+                        </a>
+                      ) : (
+                        <Link className={styles.secondary} href="/gallery">
+                          Open Meme Wall
+                        </Link>
+                      )}
                     </>
                   )}
                 </div>
@@ -637,6 +779,7 @@ export function Booth() {
                       </div>
                     )}
                     {pairUrl &&
+                      !config?.cameraOrigin &&
                       (location.hostname === "localhost" ||
                         location.hostname === "127.0.0.1" ||
                         location.protocol !== "https:") && (

@@ -421,6 +421,38 @@ textarea.input {
   min-width: 0;
 }
 
+.handoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 28px;
+  margin-top: 8px;
+}
+
+.handoff figure {
+  margin: 0;
+}
+
+.handoff figcaption {
+  max-width: 196px;
+  font-family: var(--font-hand), cursive;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.handoff .note,
+.handoff .success {
+  flex-basis: 100%;
+}
+
+.handoffLink {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
 .storyTag {
   display: inline-block;
   padding: 4px 14px 6px;

@@ -20,7 +20,11 @@ export function pegCounter(rotation: number, count: number): number {
   return Math.floor(-rotation / sliceAngle(count));
 }
 
-export function distanceToNextPeg(rotation: number, count: number, direction: Direction): number {
+export function distanceToNextPeg(
+  rotation: number,
+  count: number,
+  direction: Direction,
+): number {
   const slice = sliceAngle(count);
   const phase = mod(-rotation, slice);
   return direction > 0 ? phase : slice - phase;
@@ -37,7 +41,8 @@ export function landingRotation(options: {
   const { from, index, count, offset, turns, direction } = options;
   const target = mod(-(index + offset) * sliceAngle(count), TAU);
   const current = mod(from, TAU);
-  const travel = direction > 0 ? mod(target - current, TAU) : mod(current - target, TAU);
+  const travel =
+    direction > 0 ? mod(target - current, TAU) : mod(current - target, TAU);
   return from + direction * (travel + turns * TAU);
 }
 
@@ -61,7 +66,8 @@ export function landingOffset(
     const fromPassedPeg = 0.025 + roll * 0.05;
     return direction > 0 ? 1 - fromPassedPeg : fromPassedPeg;
   }
-  const fromUpcomingPeg = contactFraction + 0.07 + roll * (1 - contactFraction - 0.14);
+  const fromUpcomingPeg =
+    contactFraction + 0.07 + roll * (1 - contactFraction - 0.14);
   return direction > 0 ? fromUpcomingPeg : 1 - fromUpcomingPeg;
 }
 

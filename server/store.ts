@@ -6,7 +6,14 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
@@ -42,14 +49,39 @@ export type PairingRow = {
   answer: string | null;
   expires_at: string;
 };
+export type Handoff = { bytes: Buffer; expires: number };
 type LocalMemory = {
   sessions: Map<string, SessionRow>;
   pairings: Map<string, PairingRow>;
+  handoffs: Map<string, Handoff>;
 };
+export type OutboxEntry = {
+  id: string;
+  sessionId: string;
+  memeId: string;
+  consent: boolean;
+  createdAt: string;
+};
+export const defaultEventDir = () => path.join(process.cwd(), ".event");
+export function bundledMemeId(name: string) {
+  const hash = createHash("sha256")
+    .update(`spin-the-meme:${name}`)
+    .digest("hex");
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+export async function writeAtomic(file: string, data: string | Buffer) {
+  const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(temporary, data);
+  await rename(temporary, file);
+}
 const memoryKey = Symbol.for("spin-the-meme.local-memory");
 export function localMemory(): LocalMemory {
   const scope = globalThis as { [memoryKey]?: LocalMemory };
-  scope[memoryKey] ??= { sessions: new Map(), pairings: new Map() };
+  scope[memoryKey] ??= {
+    sessions: new Map(),
+    pairings: new Map(),
+    handoffs: new Map(),
+  };
   return scope[memoryKey];
 }
 export function sameSecret(a: string, b: string) {
@@ -142,9 +174,21 @@ export async function normalizeImage(bytes: Buffer) {
 
 export class Store {
   db: SupabaseClient | null;
+  readonly event: boolean;
+  readonly catalogDir: string;
+  readonly outboxDir: string;
+  private readonly remoteConfigured: boolean;
   private localSessions = localMemory().sessions;
   private localMemes: MemeRow[] | null = null;
-  constructor() {
+  private catalog: { modified: number; rows: MemeRow[] } | null = null;
+  private cachedIds = new Set<string>();
+  constructor(
+    options: {
+      event?: boolean;
+      client?: SupabaseClient | null;
+      eventDir?: string;
+    } = {},
+  ) {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (Boolean(url) !== Boolean(key))
@@ -153,20 +197,44 @@ export class Store {
       throw new Error(
         "Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the Vercel project settings.",
       );
-    this.db =
-      url && key
-        ? createClient(url, key, {
-            auth: { persistSession: false, autoRefreshToken: false },
-          })
-        : null;
+    this.event = options.event ?? process.env.EVENT_MODE === "1";
+    const eventDir = options.eventDir ?? defaultEventDir();
+    this.catalogDir = path.join(eventDir, "catalog");
+    this.outboxDir = path.join(eventDir, "outbox");
+    this.remoteConfigured = Boolean(url && key);
+    if (this.event) this.db = null;
+    else if (options.client !== undefined) this.db = options.client;
+    else
+      this.db =
+        url && key
+          ? createClient(url, key, {
+              auth: { persistSession: false, autoRefreshToken: false },
+            })
+          : null;
+  }
+  get publishingEnabled() {
+    return Boolean(this.db) || (this.event && this.remoteConfigured);
   }
   requireDb() {
     if (!this.db)
       throw new HttpError(
         503,
-        "Publishing and admin tools are not configured yet.",
+        this.event
+          ? "Admin tools and the Meme Wall run on the online site, not the offline booth."
+          : "Publishing and admin tools are not configured yet.",
       );
     return this.db;
+  }
+  private async cachedCatalog() {
+    if (!this.event) return null;
+    const file = path.join(this.catalogDir, "catalog.json");
+    const info = await stat(file).catch(() => null);
+    if (!info) return null;
+    if (this.catalog?.modified !== info.mtimeMs) {
+      const rows = JSON.parse(await readFile(file, "utf8")) as MemeRow[];
+      this.catalog = { modified: info.mtimeMs, rows };
+    }
+    return this.catalog.rows.length ? this.catalog.rows : null;
   }
   async memes(includeInactive = false): Promise<MemeRow[]> {
     if (this.db) {
@@ -176,6 +244,22 @@ export class Store {
       check(error);
       return data as MemeRow[];
     }
+    const bundled = await this.bundledMemes();
+    const cached = await this.cachedCatalog();
+    if (!cached) {
+      this.cachedIds = new Set();
+      return bundled;
+    }
+    const known = new Set(cached.map((row) => row.id));
+    this.cachedIds = new Set(
+      cached.filter((row) => row.is_active).map((row) => row.id),
+    );
+    return [
+      ...cached.filter((row) => includeInactive || row.is_active),
+      ...bundled.filter((row) => !known.has(bundledMemeId(row.id))),
+    ].sort((a, b) => a.title.localeCompare(b.title));
+  }
+  private async bundledMemes() {
     if (this.localMemes) return this.localMemes;
     const folder = path.resolve("public/memes");
     const files = (await readdir(folder)).filter((file) =>
@@ -206,7 +290,8 @@ export class Store {
     return this.localMemes;
   }
   toMeme(row: MemeRow): Meme {
-    const src = this.db
+    const remote = Boolean(this.db) || this.cachedIds.has(row.id);
+    const src = remote
       ? `/api/memes/${encodeURIComponent(row.id)}/image`
       : `/memes/${encodeURIComponent(row.image_path)}`;
     return {
@@ -214,7 +299,7 @@ export class Store {
       title: row.title,
       caption: row.description || null,
       image: { src, width: row.width, height: row.height },
-      thumbnail: `${src}${this.db ? "?size=thumb" : ""}`,
+      thumbnail: `${src}${remote ? "?size=thumb" : ""}`,
     };
   }
   async createSession(memeId?: string) {
@@ -296,7 +381,43 @@ export class Store {
     if (!data) throw new HttpError(404, "Image not found.");
     return Buffer.from(await data.arrayBuffer());
   }
+  async templateImage(row: MemeRow) {
+    if (this.db) return this.image("meme-templates", row.image_path);
+    if (!this.cachedIds.has(row.id))
+      throw new HttpError(404, "Image not found.");
+    return readFile(
+      path.join(this.catalogDir, path.basename(row.image_path)),
+    ).catch(() => {
+      throw new HttpError(404, "Image not found.");
+    });
+  }
+  private async queue(session: SessionRow, bytes: Buffer, consent: boolean) {
+    if (!this.publishingEnabled)
+      throw new HttpError(503, "The Meme Wall is not set up for this booth.");
+    const folder = this.outboxDir;
+    const entryFile = path.join(folder, `${session.id}.json`);
+    const existing = await readFile(entryFile, "utf8").catch(() => null);
+    if (existing) return { id: (JSON.parse(existing) as OutboxEntry).id };
+    const meme = (await this.memes(true)).find(
+      (item) => item.id === session.meme_id,
+    );
+    if (!meme) throw new HttpError(409, "This meme is no longer available.");
+    await normalizeImage(bytes);
+    await mkdir(folder, { recursive: true });
+    const entry: OutboxEntry = {
+      id: randomUUID(),
+      sessionId: session.id,
+      memeId: meme.id,
+      consent,
+      createdAt: new Date().toISOString(),
+    };
+    await writeAtomic(path.join(folder, `${session.id}.jpg`), bytes);
+    await writeAtomic(entryFile, JSON.stringify(entry));
+    session.status = "completed";
+    return { id: entry.id };
+  }
   async submit(session: SessionRow, bytes: Buffer, consent: boolean) {
+    if (this.event) return this.queue(session, bytes, consent);
     const db = this.requireDb();
     const { data: existing, error: lookupError } = await db
       .from("recreations")

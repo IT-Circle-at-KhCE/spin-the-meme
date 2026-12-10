@@ -295,3 +295,60 @@ test("uploads over the 4 MB serverless body limit are rejected early", async () 
   });
   assert.equal(wrongType.status, 415);
 });
+
+test("photo handoffs serve the finished JPEG to a participant until revoked", async () => {
+  const { call, store } = fixture();
+  process.env.EVENT_SHARE_ORIGIN = "http://10.42.0.1:3000";
+  process.env.EVENT_WIFI_SSID = "SpinBooth";
+  process.env.EVENT_WIFI_PASSWORD = "memes123";
+  try {
+    const config = await (await call("/config")).json();
+    assert.deepEqual(config.handoff, {
+      origin: "http://10.42.0.1:3000",
+      wifi: { ssid: "SpinBooth", password: "memes123" },
+    });
+  } finally {
+    delete process.env.EVENT_SHARE_ORIGIN;
+    delete process.env.EVENT_WIFI_SSID;
+    delete process.env.EVENT_WIFI_PASSWORD;
+  }
+  const photo = await sharp({
+    create: { width: 10, height: 10, channels: 3, background: "red" },
+  })
+    .jpeg()
+    .toBuffer();
+  const send = (body: BodyInit, type = "image/jpeg") =>
+    call("/handoffs", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": type },
+      body,
+    });
+  assert.equal(
+    (
+      await send(
+        new Uint8Array(await sharp(photo).png().toBuffer()),
+        "image/png",
+      )
+    ).status,
+    415,
+  );
+  const created = await send(new Uint8Array(photo));
+  assert.equal(created.status, 201);
+  const { token } = await created.json();
+  const image = await call(`/handoffs/${token}/image`);
+  assert.equal(image.status, 200);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), photo);
+  const download = await call(`/handoffs/${token}/image?download=1`);
+  assert.match(download.headers.get("Content-Disposition") ?? "", /attachment/);
+  const revoked = await call(`/handoffs/${token}`, {
+    method: "DELETE",
+    headers: { Origin: origin },
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await call(`/handoffs/${token}/image`)).status, 404);
+  assert.equal((await call(`/handoffs/${"a".repeat(64)}/image`)).status, 404);
+
+  store.db = {} as Store["db"];
+  assert.equal((await send(new Uint8Array(photo))).status, 404);
+  assert.equal((await (await call("/config")).json()).handoff, undefined);
+});

@@ -6,10 +6,15 @@ export type BoothSession = {
   expiresAt: string;
   meme: Meme;
 };
+export type WifiNetwork = { ssid: string; password: string };
 export type AppConfig = {
   publishingEnabled: boolean;
   iceServers: RTCIceServer[];
+  cameraOrigin?: string;
+  wallOrigin?: string;
+  handoff?: { origin?: string; wifi?: WifiNetwork; message?: string };
 };
+export type Handoff = { token: string; expiresAt: string };
 export type GalleryItem = {
   id: string;
   title: string;

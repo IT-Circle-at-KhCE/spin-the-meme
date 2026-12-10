@@ -6,15 +6,25 @@ export const secureRandom: RandomSource = () => {
   return buffer[0] / 0x1_0000_0000;
 };
 
-export function randomInt(maxExclusive: number, random: RandomSource = secureRandom): number {
+export function randomInt(
+  maxExclusive: number,
+  random: RandomSource = secureRandom,
+): number {
   return Math.floor(random() * maxExclusive);
 }
 
-export function randomBetween(min: number, max: number, random: RandomSource = secureRandom): number {
+export function randomBetween(
+  min: number,
+  max: number,
+  random: RandomSource = secureRandom,
+): number {
   return min + random() * (max - min);
 }
 
-export function shuffle<T>(items: readonly T[], random: RandomSource = secureRandom): T[] {
+export function shuffle<T>(
+  items: readonly T[],
+  random: RandomSource = secureRandom,
+): T[] {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {
     const j = randomInt(i + 1, random);
